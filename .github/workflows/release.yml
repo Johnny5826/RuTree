@@ -54,34 +54,27 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macOS ${{ matrix.arch }} installer
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-            target: aarch64-apple-darwin
-          - arch: x64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-    runs-on: ${{ matrix.runner }}
+    name: macOS installers (x64 + arm64)
+    # Both architectures are built on the Intel macOS runner: x86_64 natively
+    # and arm64 via Apple's cross toolchain (the arm64 runner label can sit
+    # queued for a long time on the free public-runner pool).
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
-      - name: Build macOS app and DMG
-        run: bash scripts/build_macos.sh "${{ matrix.target }}" "${{ matrix.arch }}"
+      - name: Build macOS apps and DMGs (arm64 + x64)
+        run: bash scripts/build_macos.sh
 
-      - name: Upload macOS DMG
+      - name: Upload macOS DMGs
         uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}
-          path: dist/macos/RuTree-*-macos-${{ matrix.arch }}.dmg
+          name: macos
+          path: dist/macos/RuTree-*-macos-*.dmg
           if-no-files-found: error
 
   release:
