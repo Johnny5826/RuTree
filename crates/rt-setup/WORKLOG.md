@@ -58,3 +58,8 @@
 - `gui.rs`：`WizardApp` 记录检测结果，仅当输入目录规范化后仍等于检测目录时在路径下方显示蓝色提示「检测到已安装的 RuTree，将覆盖更新到此目录（书签、配置和用户数据保留）。」，改选其他目录后提示消失；安装向导截图 `docs/screenshots/installer.png` 已更新。
 - 验证：本机存在真实安装 `D:\RuTree`（`HKCU` 两处注册表值均指向它，目录含 `RuTree.exe`/`install.json`）；不传 `--dir` 启动最终 `dist\RuTree-Setup-0.1.0.exe`，向导自动预填 `D:\RuTree` 并显示检测提示（769×585 真实截图核对，未点击「开始安装」，未覆盖真实安装）。
 - 最终产物（文档与截图更新后重新打包）：负载 31 文件、29,980,908 字节；`dist\RuTree-Setup-0.1.0.exe` 43,164,160 字节，SHA256 `47D6FECAF1FC93047793AB4C0D1D64937133EB49E08646CB06BCE994AC3F37CE`；客户端 `dist\RuTree\RuTree.exe` 26.5 MB，SHA256 `4181875C1FC663D7DFA2930D68A274B02A6BB6E4D9848BF82E1AC154E9655883`。工作区 96 测试、clippy、fmt 通过。
+
+## SSH 回显/真实认证修复后的重新打包（2026-12-30 晚九）
+
+- 安装器代码未变；重新打包包含更新后的 release 客户端与 `settings-ssh.png` 等文档截图。
+- 负载 31 文件、30,048,992 字节；`dist\RuTree-Setup-0.1.0.exe` 43,195,392 字节，SHA256 `AA6B3A460004E22BF7CC1B45E1557F2B48750D4589D9FB944C2E7E9C899E53C6`；客户端 `dist\RuTree\RuTree.exe` 27,838,976 字节，SHA256 `6DA4FFDBCD6BA7773AD7927FF495392540D82262EA171960D87B5008ADC20CDD`。

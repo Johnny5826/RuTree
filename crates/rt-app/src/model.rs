@@ -127,6 +127,7 @@ pub struct Form {
     pub dropdown: bool,
     pub prefs: UiPrefs,
     pub ssh: SshConfig,
+    pub local_ssh: LocalSshInfo,
     pub confirm: Option<Confirmation>,
 }
 

@@ -129,3 +129,15 @@
 - 界面验证（真实鼠标 `SetCursorPos`/`mouse_event`，DPI-aware 物理坐标，隔离演示数据目录）：设置 → 外观显示浅色/深色/跟随系统三卡片；选择跟随系统并保存后 `config.json` 写入 `"theme": "system"` 且界面按系统浅色显示、其余设置正常保存；设置 → SSH 点击「测试 SSH」显示 `SSH 就绪 · OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2 — C:\Windows\System32\OpenSSH\ssh.exe`；切换到 PuTTY/Plink 后字段与说明正确切换。未修改用户系统主题设置，系统深色分支由 `resolve_dark_with(System, true)` 单元测试覆盖。
 - 文档与截图：重拍 `docs/screenshots/settings.png`，新增 `settings-appearance.png`、`settings-ssh.png`；更新 README、ARCHITECTURE、PRODUCT_SPEC、CORE_API。
 - 验证：`cargo test --workspace --offline --locked` 96 通过（rt-core 33、rt-app 38、rt-setup 20、rt-ui-kit 5），clippy `-D warnings`、fmt 通过；release 版 `dist\RuTree\RuTree.exe` 26.5 MB，SHA256 `4181875C1FC663D7DFA2930D68A274B02A6BB6E4D9848BF82E1AC154E9655883`。
+
+## SSH 设置页回显本机密钥与真实认证测试（2026-12-30 晚九）
+
+- 用户反馈本机已有 SSH 密钥但界面为空、测试 SSH 只显示成功无法确认。`Form` 新增 `local_ssh: LocalSshInfo`；`show(Settings)` 调用 `detect_local_ssh`，对配置中为空的 SSH 字段自动预填本机检测结果：4 号 OpenSSH 可执行文件、5 号 `~/.ssh` 默认私钥、6 号 `~/.ssh/config`、7 号 `plink.exe`、8 号 `.ppk`；已保存的显式路径优先不被覆盖。私钥输入框下方新增「本机检测到密钥」芯片行（最多 5 个，当前选中高亮，点击切换并写入输入框，多个时提示「点击切换」；无密钥时提示仍会尝试 Agent 与 config）。
+- `test_ssh` 改为依次后台运行 `ssh.test`（版本）与 `ssh.test_auth(host)`（真实认证）：`ssh_test_host()` 从当前仓库远程 URL（优先默认远程）用 `ssh_host_from_url` 提取 SSH 主机，无 SSH 远程时用 `github.com`；界面提示明确显示「测试 SSH 会实际连接 git@github.com 验证认证」。成功显示绿色「SSH 认证成功 · github.com：Hi Johnny5826! You've successfully authenticated, but GitHub does not provide shell access. · OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2」；失败显示红色「SSH 认证失败，<真实错误>」；忙碌文案改为「正在验证 SSH 认证…」。
+- 真实窗口验证（debug 构建，1800×1013 逻辑/物理 DPI-aware 截图，隔离数据目录）：打开 SSH 页即回显 `C:\Windows\System32\OpenSSH\ssh.exe`、`C:\Users\Admin\.ssh\id_ed25519` 与「本机检测到密钥 id_ed25519」芯片（本机无 `~/.ssh/config`，该字段保持空白可选）；点击「测试 SSH」真实连接 GitHub 后显示上述绿色认证成功信息；点击「保存」后 `config.json` 持久化 `openssh_path` 与 `private_key`。更新 `docs/screenshots/settings-ssh.png`。
+
+## SSH 回显与真实认证收尾验证（2026-12-30 晚九）
+
+- 全量测试：`cargo test --workspace --offline --locked` 100 通过（rt-core 37 = lib 14 + core 6 + extended 17；rt-app 38；rt-setup 20；rt-ui-kit 5），clippy `-D warnings`、fmt 通过（测试期间机器上有其他 RuShell 构建并发导致耗时较长，结果全部通过）。
+- 最终 release 版（`dist\RuTree\RuTree.exe`，27,838,976 字节，SHA256 `6DA4FFDBCD6BA7773AD7927FF495392540D82262EA171960D87B5008ADC20CDD`）打开真实 RuTree 仓库后验证：设置 → SSH 自动回显 `C:\Windows\System32\OpenSSH\ssh.exe` 与 `C:\Users\Admin\.ssh\id_ed25519` + 密钥芯片；点击「测试 SSH」显示 `SSH 认证成功 · github.com：Hi Johnny5826! You've successfully authenticated, but GitHub does not provide shell access. · OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2`。
+- 最新安装器（含更新后的客户端与文档截图）：`dist\RuTree-Setup-0.1.0.exe`，43,195,392 字节，SHA256 `AA6B3A460004E22BF7CC1B45E1557F2B48750D4589D9FB944C2E7E9C899E53C6`。

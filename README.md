@@ -19,7 +19,7 @@ RuTree 是用 **Rust + GPUI 0.3** 构建的桌面 Git 图形客户端，按 **So
 | 搜索 | 所有分支/当前分支范围内按标题、正文、作者、哈希搜索，结果复用提交表 + 提交图 + 详情/Diff |
 | 合并 / 变基 / 拣选 / 重置 | 合并（可选 `--no-ff`，必须显式选择目标后才可提交）、变基、拣选、重置（Soft/Mixed/Hard，Hard 始终二次确认）；冲突或失败自动切到文件状态页并显示错误横幅；标签栏与状态栏显示「正在合并/变基/拣选」并提供「继续 / 中止」 |
 | 设置与外观 | 浅色 SourceTree 风格、深色主题与**跟随系统**（读取 Windows `AppsUseLightTheme`，运行中约 0.9 秒轮询并随系统切换自动重绘）；默认克隆目录、搜索默认范围、丢弃确认、显示提交图、Diff 自动换行、自定义 Git 路径（测试/保存）、默认用户名称/邮箱（新建仓库时写入该仓库本地 `user.name`/`user.email`，不改全局配置）；窗口位置尺寸、分栏比例、侧栏宽度持久化 |
-| SSH 设置 | 参考 SourceTree 的 SSH 客户端设置（设置 → SSH）：选择 **OpenSSH**（默认，优先推荐）或 PuTTY/Plink；OpenSSH 可执行文件留空自动检测（`RUTREE_SSH`、`PATH`、`C:\Windows\System32\OpenSSH\ssh.exe`、Git for Windows 自带 `usr\bin\ssh.exe`），可指定私钥（`-i`，支持 `~` 展开）、自定义配置（`-F`）、SSH Agent 开关（关闭且指定私钥时加 `IdentitiesOnly=yes`）与首次连接自动接受主机密钥（`StrictHostKeyChecking=accept-new`）；Plink 可指定 `plink.exe` 与 `.ppk`。统一通过 `GIT_SSH_COMMAND` / `GIT_SSH_VARIANT` 注入所有 Git 远程操作；「测试 SSH」调用客户端 `-V` 并校验文件，保存时校验并即时应用到 Git 句柄 |
+| SSH 设置 | 参考 SourceTree 的 SSH 客户端设置（设置 → SSH）：选择 **OpenSSH**（默认，优先推荐）或 PuTTY/Plink；打开设置页时**回显本机实际 SSH 环境**——自动检测并预填 `ssh.exe` 路径、`~/.ssh` 中默认私钥（`id_ed25519`/`id_ecdsa`/`id_rsa` 等）、`~/.ssh/config`、`plink.exe` 与 `.ppk`，并在私钥输入框下方列出「本机检测到密钥」芯片（多个密钥可点击切换）；仍可手动指定私钥（`-i`，支持 `~` 展开）、自定义配置（`-F`）、SSH Agent 开关（关闭且指定私钥时加 `IdentitiesOnly=yes`）与首次连接自动接受主机密钥（`StrictHostKeyChecking=accept-new`）。统一通过 `GIT_SSH_COMMAND` / `GIT_SSH_VARIANT` 注入所有 Git 远程操作；**「测试 SSH」执行真实认证**——用与 Git 相同的客户端/密钥/配置/Agent 设置连接 `git@<host>`（当前仓库的 SSH 远程主机，否则 `github.com`），显示服务器返回的认证结果（如 `Hi Johnny5826! You've successfully authenticated...`）与客户端版本，失败时显示真实错误（如 `Permission denied (publickey)`），不再仅检查 `-V` 版本 |
 | 应用外壳 | 单层自绘顶部标题/菜单栏（隐藏系统原生标题栏；RuTree 小标 + 10 项下拉菜单与最小化/最大化/关闭按钮同排，可拖动、双击最大化/还原）、精简工具栏（「提交」直接位于最左侧，无大 logo/仓库信息块）、可折叠标签栏（右侧「«/»」一键收起为当前标签下拉选择器，展开时空间不足自动将多余标签收入「更多 ▾」菜单）、完整快捷键、右键菜单（书签/提交/分支/工作区文件）、可拖动分栏、toast 通知、原生文件夹/文件选择、资源管理器与终端启动、Windows 图标与版本资源 |
 
 ### 界面截图
@@ -40,7 +40,7 @@ RuTree 是用 **Rust + GPUI 0.3** 构建的桌面 Git 图形客户端，按 **So
 | --- | --- |
 | ![设置](docs/screenshots/settings.png) | ![关于](docs/screenshots/about.png) |
 
-| 外观主题（浅色 / 深色 / 跟随系统） | SSH 设置（OpenSSH / PuTTY Plink） |
+| 外观主题（浅色 / 深色 / 跟随系统） | SSH 设置（本机密钥回显与真实认证测试） |
 | --- | --- |
 | ![外观](docs/screenshots/settings-appearance.png) | ![SSH 设置](docs/screenshots/settings-ssh.png) |
 
@@ -225,12 +225,13 @@ cargo build -p rt-app --release --offline
 
 当前结果：
 
-- **96 个自动化测试全部通过**：`rt-core` 33 个（diff 解析 4 个 + SSH 配置/参数转义/`~` 展开/错误处理/配置往返 6 个单元测试 + 6 个 `tests/core.rs` + 17 个 `tests/extended.rs`，使用 `tempfile` 创建真实 Git 仓库与 bare 远程，不联网、不依赖全局 git 配置），`rt-app` 38 个（参数解析、页面枚举、校验、过滤、提交图几何、文件状态排序/筛选/分组、标签栏折叠溢出、历史默认分支、「跟随系统」主题解析、输入法/UTF-8、配置往返、demo 隔离等），`rt-setup` 20 个（安装参数、路径校验、已有安装目录选择、负载打包/解压与安全校验、清单防篡改、卸载注册表值、快捷方式脚本注入防护、向导关闭/启动逻辑），`rt-ui-kit` 5 个（文本输入 UTF-8/IME 与图标缓存）。
+- **100 个自动化测试全部通过**：`rt-core` 37 个（diff 解析 4 个 + SSH 配置/参数转义/`~` 展开/错误处理/配置往返/本机密钥扫描/远程 URL 主机解析/认证输出判定/认证探针参数 10 个单元测试 + 6 个 `tests/core.rs` + 17 个 `tests/extended.rs`，使用 `tempfile` 创建真实 Git 仓库与 bare 远程，不联网、不依赖全局 git 配置），`rt-app` 38 个（参数解析、页面枚举、校验、过滤、提交图几何、文件状态排序/筛选/分组、标签栏折叠溢出、历史默认分支、「跟随系统」主题解析、输入法/UTF-8、配置往返、demo 隔离等），`rt-setup` 20 个（安装参数、路径校验、已有安装目录选择、负载打包/解压与安全校验、清单防篡改、卸载注册表值、快捷方式脚本注入防护、向导关闭/启动逻辑），`rt-ui-kit` 5 个（文本输入 UTF-8/IME 与图标缓存）。
 - `cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --all -- --check` 均通过。
 - 发布构建产物 `rutree.exe` 约 26.5 MB，已嵌入原创图标与版本信息（ProductName `RuTree`、FileDescription `RuTree Git 客户端`、CompanyName `OPC`、版本 `0.1.0`）。
 - 使用 `crates/rt-app/tools/check-window.ps1` 在 125% DPI 的真实窗口中对全部 24 个演示页面/对话框截图检查，进程正常退出（退出码 0、stderr 为空、无 panic、未写入真实 `%APPDATA%`）。
 - 通过真实鼠标/键盘消息在隔离演示仓库验证：暂存并提交（生成真实提交并选中新 HEAD）、选择提交查看 diff、切换标签页、文件菜单打开设置、取消勾选后点击创建分支、勾选后回车创建并检出分支、储藏更改（含未跟踪文件）、创建附注标签、推送到 bare 远程、设置页切换深色主题并保存，操作后均用 `git` 校验仓库状态；标题栏最小化/最大化/还原/关闭经真实 OS 鼠标输入验证。
 - **本轮新增验证**：在隔离演示仓库中通过真实鼠标点击设置 → 外观切换为「跟随系统」并保存，`config.json` 写入 `"theme": "system"`，应用按当前 Windows `AppsUseLightTheme=1` 解析为浅色且其余设置正常保存；设置 → SSH 页面点击「测试 SSH」返回 `SSH 就绪 · OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2 — C:\Windows\System32\OpenSSH\ssh.exe`，切换到 PuTTY/Plink 时字段正确切换；另以 `Git::apply_ssh(SshConfig::default())` 生成 `GIT_SSH_COMMAND="'C:/Windows/System32/OpenSSH/ssh.exe' -o BatchMode=yes -o StrictHostKeyChecking=accept-new"` 并真实 `git clone git@github.com:Johnny5826/RuTree.git` 成功（临时测试，不留在仓库中）。系统深色分支由 `Palette::resolve_dark_with(System, true/false)` 单元测试覆盖（未改动用户系统主题设置）。
+- **SSH 本机回显与真实认证验证**：打开设置 → SSH 时自动回显本机 OpenSSH 路径 `C:\Windows\System32\OpenSSH\ssh.exe`、私钥 `C:\Users\Admin\.ssh\id_ed25519`（并显示「本机检测到密钥：id_ed25519」芯片；本机无 `~/.ssh/config`，该字段保持可选留空）；点击「测试 SSH」真实连接 `git@github.com` 并显示 `SSH 认证成功 · github.com：Hi Johnny5826! You've successfully authenticated, but GitHub does not provide shell access. · OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2`；保存后 `config.json` 持久化 `openssh_path` 与 `private_key`。另用临时集成测试验证同一 `test_auth` 对错误私钥返回失败（`Permission denied (publickey)`），证明并非固定成功提示；验证后已删除临时测试文件。
 - **安装器实测**（`scripts\test_installer.ps1`，真实临时安装目录与当前用户 HKCU/桌面/开始菜单）：静默安装/静默卸载、含空格/撇号/&/中文的安装路径、安装后 demo 客户端窗口存活与隔离数据目录、快捷方式目标/工作目录/图标/描述、`HKCU\Software\RuTree` 与卸载键 11 个值及类型、重装保留用户文件、篡改 `install.json` 被拒绝且不删文件、`--purge-data` 仅清理隔离数据目录；另用真实鼠标点击完成 GUI 向导「开始安装 → 完成」与卸载向导「卸载 → 完成」，卸载后目录、快捷方式与注册表项全部清除，stderr 为空、退出码 0。
 - **安装器自动检测实测**：本机存在真实安装（`D:\RuTree`，注册表 `InstallLocation`/`InstallDir` 均指向该目录）；新构建的 `RuTree-Setup-0.1.0.exe` 不传 `--dir` 启动后，向导自动预填 `D:\RuTree` 并显示「检测到已安装的 RuTree，将覆盖更新到此目录（书签、配置和用户数据保留）」提示（见 `docs/screenshots/installer.png`）。未点击安装，未覆盖现有真实安装。
 
@@ -243,7 +244,7 @@ RuTree 复刻的是 SourceTree 桌面端（Windows/macOS 3.x 经典浅色布局�
 - 提交说明/描述为单行输入（不提供多行编辑框）；Diff 为统一视图，无语法高亮与并排（side-by-side）模式；不提供逐词/逐块暂存。
 - 冲突解决支持查看工作区冲突标记、标记已解决、继续/中止合并、变基、拣选，不提供逐块「采用我方/对方」或三方合并编辑器。
 - 历史默认最多加载 1000 条提交（界面底部提示），搜索与筛选在该范围内工作；不加载仓库子模块内容（克隆时可选 `--recurse-submodules`）。
-- 认证完全交给本机 Git（凭据管理器）与所选 SSH 客户端：HTTPS 走 Git 凭据管理器；SSH 通过「设置 → SSH」配置 OpenSSH（推荐）或 PuTTY/Plink，并以非交互模式（OpenSSH `BatchMode=yes`，Plink `-batch`）运行。RuTree 不弹出用户名/密码/私钥口令输入框，也不会在非交互环境中挂起等待凭据；受口令保护的 OpenSSH 私钥请先加载到 ssh-agent（如 Windows `ssh-agent` 服务 + `ssh-add`），Plink 使用 Pageant 或指定 `.ppk`。首次连接未知主机默认使用 `StrictHostKeyChecking=accept-new`（可在 SSH 设置中关闭后自行维护 `known_hosts`）。
+- 认证完全交给本机 Git（凭据管理器）与所选 SSH 客户端：HTTPS 走 Git 凭据管理器；SSH 通过「设置 → SSH」配置 OpenSSH（推荐）或 PuTTY/Plink，并以非交互模式（OpenSSH `BatchMode=yes`，Plink `-batch`）运行。RuTree 不弹出用户名/密码/私钥口令输入框，也不会在非交互环境中挂起等待凭据；受口令保护的 OpenSSH 私钥请先加载到 ssh-agent（如 Windows `ssh-agent` 服务 + `ssh-add`），Plink 使用 Pageant 或指定 `.ppk`。首次连接未知主机默认使用 `StrictHostKeyChecking=accept-new`（可在 SSH 设置中关闭后自行维护 `known_hosts`）。「测试 SSH」会实际向 `git@<host>` 发起一次非交互认证（默认当前仓库 SSH 远程主机，否则 `github.com`），需要网络可达；GitHub 的 `ssh -T` 在认证成功时退出码为 1，RuTree 依据服务器返回的认证成功文本判定成功，否则显示真实错误输出。
 - 资源管理器与终端通过系统 `explorer.exe` / 新 `cmd.exe` 窗口在仓库目录打开；未实现内置终端、Git Flow、仓库组/工作树管理、交互式变基、提交签名界面。
 - 安装器仅支持当前 Windows 用户（`HKCU`、`%LOCALAPPDATA%`），不提供管理员/全机安装、按组件选择或自动更新（重新运行安装包会自动检测已有安装目录并原地覆盖升级，保留用户数据）；安装器与客户端均未进行 Authenticode 代码签名，SmartScreen 可能提示未知发布者。
 - 窗口 Chromium/WebView 类功能（Atlassian 账号、Bitbucket/GitHub 集成、Remote 仓库托管浏览）不在范围内。

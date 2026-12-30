@@ -396,8 +396,29 @@ impl SshConfig {
     pub fn invocation(&self, git_program: Option<&Path>) -> GitResult<SshInvocation>;
     /// 校验配置并执行 `<client> -V`（CREATE_NO_WINDOW），返回版本与路径摘要。
     pub fn test(&self, git_program: Option<&Path>) -> GitResult<String>;
+    /// 真实认证测试：用与 GIT_SSH_COMMAND 相同的客户端/密钥/配置文件/Agent 设置执行
+    /// `ssh -T -o BatchMode=yes -o ConnectTimeout=15 ... git@<host>`（Plink 为 `plink -batch -T ... git@<host>`），
+    /// 25 秒超时，捕获 stdout+stderr。仅当输出包含服务器认证成功标记（GitHub "successfully authenticated"、
+    /// GitLab "Welcome to GitLab" 等）或进程退出码为 0 时返回 Ok(host + 认证输出)；否则 Err(host + 最后几行错误)。
+    /// GitHub 的 `ssh -T` 认证成功时退出码为 1，因此不能只看退出码。
+    pub fn test_auth(&self, host: &str, git_program: Option<&Path>) -> GitResult<String>;
 }
 pub fn quote_ssh_path(path: &Path) -> String;
+/// 从 SSH 远程 URL（git@host:path、ssh://user@host[:port]/path）提取小写主机名；HTTPS/本地路径返回 None。
+pub fn ssh_host_from_url(url: &str) -> Option<String>;
+/// 本机 SSH 环境检测（纯文件系统 + 可执行文件查找，不启动进程）：
+/// 扫描 ~/.ssh（默认密钥 id_ed25519/id_ecdsa/id_rsa/id_dsa 等优先，其余带 .pub 的私钥其次）、
+/// ~/.ssh/config、~/.ssh 与主目录下的 *.ppk，并返回自动检测到的 OpenSSH 与 Plink 路径。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LocalSshInfo {
+    pub ssh_dir: Option<PathBuf>,
+    pub config_file: Option<PathBuf>,
+    pub keys: Vec<PathBuf>,
+    pub ppk_keys: Vec<PathBuf>,
+    pub openssh: Option<PathBuf>,
+    pub plink: Option<PathBuf>,
+}
+pub fn detect_local_ssh(git_program: Option<&Path>) -> LocalSshInfo;
 ```
 
 pub fn config_dir() -> PathBuf; // Windows: %APPDATA%\RuTree；其他: dirs::config_dir()/RuTree
@@ -434,7 +455,7 @@ impl Git {
 
 ## 7. 质量要求
 
-- `cargo test -p rt-core` 覆盖：仓库校验/非仓库、空仓库、状态解析（含暂存+未暂存、重命名、未跟踪、冲突）、暂存/取消暂存、提交（普通/amend/空消息/无改动）、diff 解析（增删改、多 hunk、二进制、重命名、根提交）、分支创建/检出/删除、合并快进/非快进/冲突、取消合并、变基与冲突继续/中止、拣选、重置、标签、stash push/apply/pop/drop、远程 add/fetch/pull/push/clone（用本地 bare 仓库，不联网）、init、书签/配置持久化与损坏恢复、graph 行不变量（每行 bottoms 与下一行 tops 一致、颜色/轨道合法）、demo 仓库、SSH 配置（OpenSSH/Plink 命令构造、空格/撇号/中文路径单引号转义、`~` 展开、Agent/IdentitiesOnly/StrictHostKeyChecking 选项、缺失文件错误、`system` 主题与旧配置兼容）。
+- `cargo test -p rt-core` 覆盖：仓库校验/非仓库、空仓库、状态解析（含暂存+未暂存、重命名、未跟踪、冲突）、暂存/取消暂存、提交（普通/amend/空消息/无改动）、diff 解析（增删改、多 hunk、二进制、重命名、根提交）、分支创建/检出/删除、合并快进/非快进/冲突、取消合并、变基与冲突继续/中止、拣选、重置、标签、stash push/apply/pop/drop、远程 add/fetch/pull/push/clone（用本地 bare 仓库，不联网）、init、书签/配置持久化与损坏恢复、graph 行不变量（每行 bottoms 与下一行 tops 一致、颜色/轨道合法）、demo 仓库、SSH 配置（OpenSSH/Plink 命令构造、空格/撇号/中文路径单引号转义、`~` 展开、Agent/IdentitiesOnly/StrictHostKeyChecking 选项、缺失文件错误、`~/.ssh` 密钥/配置/PPK 扫描顺序、SSH 远程 URL 主机解析、真实认证输出成功/失败判定与 GitHub 退出码 1 处理、认证探针参数、`system` 主题与旧配置兼容）。
 - 代码通过 `cargo fmt --all -- --check` 与 `cargo clippy -p rt-core --all-targets -- -D warnings`。
 - 不调用 shell 拼接字符串执行（除 Windows 下找不到 git 时可用 `where`），参数一律以 argv 传递；严格校验用户输入的路径/分支名（不把以 `-` 开头的名称作为选项传给 git，必要时用 `--` 或拒绝）。
 - 在 `crates/rt-core/WORKLOG.md` 记录实现进度、测试命令与结果、已知限制。

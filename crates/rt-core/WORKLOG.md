@@ -80,3 +80,14 @@
 - `AppConfig` 新增 `ssh: SshConfig`（`#[serde(default)]`）。
 - 测试：新增 `ssh::tests` 6 个（OpenSSH 默认/Agent 选项、空格/撇号/配置文件引号转义、Plink `-batch`+`.ppk`、缺失文件报错、`~` 展开、配置往返与 `system` 主题/旧配置兼容）。`cargo test -p rt-core --offline --locked`：33 通过（10 lib + 6 core + 17 extended），clippy/fmt 通过。
 - 真实链路验证：临时集成测试中以 `SshConfig::default()` 生成 `'C:/Windows/System32/OpenSSH/ssh.exe' -o BatchMode=yes -o StrictHostKeyChecking=accept-new`，`Git::clone_repo("git@github.com:Johnny5826/RuTree.git", …)` 成功（验证后已删除临时测试文件，未留在仓库）。
+
+## SSH 本机回显与真实认证测试（2026-12-30 晚九）
+
+- 用户反馈：本机已有 SSH 密钥但界面字段为空未回显；「测试 SSH」仅运行 `-V` 即提示成功，无法确认是否真的可认证。
+- 新增 `LocalSshInfo` 与 `detect_local_ssh(git_program)`：纯文件系统 + 可执行文件检测（不启动进程），扫描 `~/.ssh`：默认密钥 `id_ed25519`、`id_ecdsa`、`id_rsa`、`id_dsa`、`id_ed25519_sk`、`id_ecdsa_sk` 优先，其次带同名 `.pub` 的自定义私钥（忽略 `known_hosts`/`authorized_keys`）；检测 `~/.ssh/config`、`~/.ssh` 与主目录的 `*.ppk`、可用的 `ssh.exe` 与 `plink.exe`。
+- 新增 `ssh_host_from_url`：从 `git@host:path` / `ssh://user@host[:port]/path` 提取并校验小写主机名；拒绝 HTTPS、本地路径（含 `C:\` 盘符路径）、相对路径及以 `-` 开头的选项注入。
+- 新增 `SshConfig::test_auth(host, git_program)`：与真实 Git 操作一致的客户端/密钥/配置/Agent 选项，OpenSSH 执行 `-T -o BatchMode=yes -o ConnectTimeout=15 [-o StrictHostKeyChecking=accept-new] [-F cfg] [-i key [-o IdentitiesOnly=yes]] git@<host>`，Plink 执行 `-batch -T [-i ppk] git@<host>`，`CREATE_NO_WINDOW`、25 秒超时（超时 kill 子进程）。依据输出中 `successfully authenticated` / `Welcome to GitLab` / `authenticated via ssh key` / `authenticated using` 或退出码 0 判成功（GitHub `ssh -T` 认证成功但退出码为 1），否则返回最后至多 3 行真实错误。
+- 新增 4 个单元测试（`local_ssh_scan_finds_default_and_custom_keys_config_and_ppk`、`ssh_hosts_parse_from_remote_urls`、`auth_probe_reports_github_success_and_real_failures`、`auth_command_targets_git_host_with_real_options`）；rt-core 单元测试 14 个（diff 4 + ssh 10）。
+- 真实链路验证（临时测试，已删除）：本机检测到 `C:\Users\Admin\.ssh\id_ed25519` 与 `C:\Windows\System32\OpenSSH\ssh.exe`；默认配置真实认证返回 `github.com：Hi Johnny5826! You've successfully authenticated, but GitHub does not provide shell access.`；故意使用损坏私钥且关闭 Agent 时返回失败（`bad permissions ... Permission denied (publickey).`），证明测试不是固定成功提示。
+
+- 最终验证：`cargo test --workspace --offline --locked` 100 通过（rt-core 37、rt-app 38、rt-setup 20、rt-ui-kit 5），clippy/fmt 通过；release 客户端 SHA256 `6DA4FFDBCD6BA7773AD7927FF495392540D82262EA171960D87B5008ADC20CDD`，安装器 SHA256 `AA6B3A460004E22BF7CC1B45E1557F2B48750D4589D9FB944C2E7E9C899E53C6`。

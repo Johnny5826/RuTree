@@ -104,6 +104,52 @@ impl AppView {
                 )),
         )
     }
+    fn ssh_keys_row(&self, cx: &Context<Self>) -> Div {
+        let local = &self.m.form.local_ssh;
+        if local.keys.is_empty() {
+            return row().flex_none().child(small(
+                "本机 ~/.ssh 未发现私钥文件；仍会尝试 OpenSSH Agent 与 ~/.ssh/config 中的 IdentityFile。",
+            ));
+        }
+        let current = self.value(Field::Form(5), cx);
+        let mut chips = row().gap(px(6.)).flex_none();
+        for (i, key) in local.keys.iter().take(5).enumerate() {
+            let name = key
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let path = key.to_string_lossy().into_owned();
+            let selected = current.eq_ignore_ascii_case(&path);
+            let chip = row()
+                .h(px(22.))
+                .px(px(7.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(if selected { P::accent() } else { P::border() })
+                .bg(if selected { P::soft() } else { P::content() })
+                .child(small(name).text_color(if selected { P::accent() } else { P::text() }));
+            chips = chips.child(action(
+                ("ssh-key", i),
+                chip,
+                self.m.busy.is_none(),
+                cx,
+                move |v, _, cx| {
+                    v.set(Field::Form(5), path.clone(), cx);
+                    v.m.form.error.clear();
+                    v.m.form.info.clear();
+                    v.next_focus = Some(Some(Field::Form(5)));
+                },
+            ));
+        }
+        row()
+            .flex_none()
+            .gap(px(8.))
+            .child(small("本机检测到密钥").flex_none())
+            .child(chips)
+            .when(local.keys.len() > 1, |d| {
+                d.child(small("点击切换").flex_none())
+            })
+    }
     fn option(&self, i: usize, label: &'static str, cx: &Context<Self>) -> Stateful<Div> {
         check(
             ("option", i),
@@ -450,10 +496,15 @@ impl AppView {
                     ))
                 }
                 body = body
-                    .gap(px(10.))
+                    .gap(px(8.))
                     .child(bold("SSH 设置").flex_none())
-                    .child(small("SSH 客户端").flex_none())
-                    .child(clients.flex_none());
+                    .child(
+                        row()
+                            .flex_none()
+                            .gap(px(16.))
+                            .child(small("SSH 客户端").flex_none())
+                            .child(clients),
+                    );
                 if open {
                     body = body
                         .child(self.form_input(
@@ -463,6 +514,7 @@ impl AppView {
                             cx,
                         ))
                         .child(self.file_input(5, "私钥文件（可选，-i）", cx))
+                        .child(self.ssh_keys_row(cx))
                         .child(self.file_input(
                             6,
                             "SSH 配置文件（可选，-F；默认 ~/.ssh/config）",
@@ -515,13 +567,14 @@ impl AppView {
                     note(format!("已保存的 SSH 配置无效：{}", self.m.ssh_error))
                         .text_color(P::error())
                 } else {
+                    let host = self.ssh_test_host();
                     note(match ssh.client {
-                        SshClientKind::OpenSsh => {
-                            "通过 GIT_SSH_COMMAND 调用 OpenSSH（BatchMode=yes 非交互）；受口令保护的私钥请先加载到 ssh-agent。"
-                        }
-                        SshClientKind::Plink => {
-                            "通过 GIT_SSH_COMMAND 调用 PuTTY/Plink（-batch 非交互）；请先在 Pageant 中加载 .ppk 或指定 .ppk 文件。"
-                        }
+                        SshClientKind::OpenSsh => format!(
+                            "通过 GIT_SSH_COMMAND 调用 OpenSSH（BatchMode=yes）；「测试 SSH」会实际连接 git@{host} 验证认证，受口令保护的私钥请先加载到 ssh-agent。"
+                        ),
+                        SshClientKind::Plink => format!(
+                            "通过 GIT_SSH_COMMAND 调用 PuTTY/Plink（-batch）；「测试 SSH」会实际连接 git@{host} 验证认证，请先在 Pageant 中加载 .ppk 或指定 .ppk 文件。"
+                        ),
                     })
                 };
                 body = body.child(hint.flex_none());

@@ -7,7 +7,9 @@ use crate::{
     repository::{detect, Open},
 };
 use gpui::{Context, Window};
-use rt_core::{RepoSnapshot, ResetMode, SshClientKind, SshConfig, TabKind};
+use rt_core::{
+    detect_local_ssh, ssh_host_from_url, RepoSnapshot, ResetMode, SshClientKind, SshConfig, TabKind,
+};
 use std::path::PathBuf;
 
 pub fn targets(repo: &RepoSnapshot) -> Vec<(String, String)> {
@@ -179,6 +181,18 @@ impl AppView {
             }
             Settings => {
                 let cfg = &self.m.config;
+                // Echo what is actually present on this machine: when no
+                // explicit SSH path was saved, pre-fill the detected ssh.exe,
+                // ~/.ssh private key, config file, plink.exe and .ppk files.
+                let local = detect_local_ssh(Some(self.m.git.program()));
+                let pick = |saved: &Option<PathBuf>, detected: Option<&PathBuf>| {
+                    saved
+                        .as_ref()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .or(detected)
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                };
                 values[0] = cfg
                     .clone_dir
                     .as_ref()
@@ -187,16 +201,12 @@ impl AppView {
                 values[1] = cfg.git_path.clone().unwrap_or_default();
                 values[2] = cfg.user_name.clone().unwrap_or_default();
                 values[3] = cfg.user_email.clone().unwrap_or_default();
-                let path = |p: &Option<PathBuf>| {
-                    p.as_ref()
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                };
-                values[4] = path(&cfg.ssh.openssh_path);
-                values[5] = path(&cfg.ssh.private_key);
-                values[6] = path(&cfg.ssh.config_file);
-                values[7] = path(&cfg.ssh.plink_path);
-                values[8] = path(&cfg.ssh.ppk_key);
+                values[4] = pick(&cfg.ssh.openssh_path, local.openssh.as_ref());
+                values[5] = pick(&cfg.ssh.private_key, local.keys.first());
+                values[6] = pick(&cfg.ssh.config_file, local.config_file.as_ref());
+                values[7] = pick(&cfg.ssh.plink_path, local.plink.as_ref());
+                values[8] = pick(&cfg.ssh.ppk_key, local.ppk_keys.first());
+                form.local_ssh = local;
                 hints = [
                     "留空使用用户主目录",
                     "留空自动检测 Git",
@@ -277,32 +287,59 @@ impl AppView {
         self.next_focus = Some(Some(Field::Form(index)));
         cx.notify()
     }
+    pub fn ssh_test_host(&self) -> String {
+        if let Some(repo) = &self.m.repo {
+            let preferred = repo.info.default_remote.as_deref();
+            let ordered = repo
+                .remotes
+                .iter()
+                .filter(|r| Some(r.name.as_str()) == preferred)
+                .chain(repo.remotes.iter());
+            for remote in ordered {
+                if let Some(host) = ssh_host_from_url(&remote.fetch_url)
+                    .or_else(|| ssh_host_from_url(&remote.push_url))
+                {
+                    return host;
+                }
+            }
+        }
+        "github.com".to_owned()
+    }
     pub fn test_ssh(&mut self, cx: &mut Context<Self>) {
         if self.m.busy.is_some() {
             return;
         }
         let ssh = self.ssh_draft(cx);
         let git_program = self.m.git.program().to_path_buf();
+        let host = self.ssh_test_host();
         self.m.form.error.clear();
         self.m.form.info.clear();
-        self.m.busy = Some("正在测试 SSH…");
+        self.m.busy = Some("正在验证 SSH 认证…");
         self.next_focus = Some(None);
         self.background(
             cx,
-            move || ssh.test(Some(&git_program)),
+            move || -> Result<(String, String), String> {
+                let version = ssh.test(Some(&git_program)).map_err(|e| e.to_string())?;
+                // Verify real authentication (key/config/agent), not just -V.
+                let auth = ssh
+                    .test_auth(&host, Some(&git_program))
+                    .map_err(|e| e.to_string())?;
+                Ok((version, auth))
+            },
             move |v, res, _cx| {
                 v.m.busy = None;
                 if v.m.form.kind != Some(Dialog::Settings) {
                     return;
                 }
                 match res {
-                    Ok(info) => {
+                    Ok((version, auth)) => {
+                        let version = version.split(" — ").next().unwrap_or(&version);
                         v.m.form.error.clear();
-                        v.m.form.info = format!("SSH 就绪  ·  {info}")
+                        v.m.form.info = format!("SSH 认证成功 · {auth} · {version}");
                     }
                     Err(e) => {
                         v.m.form.info.clear();
-                        v.m.form.error = short_error(&format!("SSH 检测失败，{e}"));
+                        v.m.form.error = short_error(&format!("SSH 认证失败，{e}"));
                     }
                 }
             },
