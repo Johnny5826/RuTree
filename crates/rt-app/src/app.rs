@@ -64,6 +64,11 @@ impl AppView {
             (Form(1), "", 30.),
             (Form(2), "", 30.),
             (Form(3), "", 30.),
+            (Form(4), "", 30.),
+            (Form(5), "", 30.),
+            (Form(6), "", 30.),
+            (Form(7), "", 30.),
+            (Form(8), "", 30.),
         ] {
             let entity = cx.new(|cx| {
                 let mut input = TextInput::new(placeholder, "", false, cx);
@@ -94,6 +99,28 @@ impl AppView {
             tabs_collapsed: false,
         };
         view.startup(cx);
+        // "跟随系统" theme: poll Windows' app theme registry value and repaint
+        // when the OS switches between light and dark while RuTree is open.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(900))
+                .await;
+            let alive = this
+                .update(cx, |v, cx| {
+                    if v.m.config.ui.theme == rt_core::ThemeKind::System {
+                        let before = crate::theme::Palette::is_dark();
+                        crate::theme::Palette::apply(rt_core::ThemeKind::System);
+                        if before != crate::theme::Palette::is_dark() {
+                            cx.notify();
+                        }
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+        })
+        .detach();
         view
     }
     pub fn bounds(&mut self, w: &Window) {

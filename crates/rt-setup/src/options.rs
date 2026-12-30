@@ -9,7 +9,7 @@ pub const HELP: &str = "RuTree 安装与卸载
   RuTree-Setup-0.1.0.exe --uninstall [--silent] [--dir PATH] [--purge-data]
   uninstall.exe [--silent] [--dir PATH] [--purge-data]
   --silent          不显示向导，安装默认不启动应用
-  --dir PATH        绝对路径，默认 %LOCALAPPDATA%\\Programs\\RuTree
+  --dir PATH        绝对路径，默认自动沿用已安装的 RuTree 目录，否则 %LOCALAPPDATA%\\Programs\\RuTree
   --no-desktop      不创建桌面快捷方式
   --no-start-menu   不创建开始菜单快捷方式
   --run / --no-run  安装后启动或不启动应用
@@ -81,6 +81,16 @@ pub fn default_dir() -> String {
         r"{}\Programs\{PRODUCT}",
         env::var("LOCALAPPDATA").unwrap_or_else(|_| "%LOCALAPPDATA%".into())
     )
+}
+
+/// Install target priority: explicit `--dir`, then a detected existing RuTree
+/// installation (so re-running the installer upgrades in place), then the
+/// per-user default directory.
+pub fn choose_install_dir(explicit: Option<&str>, detected: Option<&str>) -> String {
+    explicit
+        .map(str::to_owned)
+        .or_else(|| detected.map(str::to_owned))
+        .unwrap_or_else(default_dir)
 }
 
 fn expand(mut input: &str) -> Result<String, String> {
@@ -231,6 +241,12 @@ mod tests {
     fn directories_and_environment() {
         assert_eq!(normalize("d:/My App/测试/").unwrap(), r"D:\My App\测试");
         assert!(default_dir().ends_with(r"\Programs\RuTree"));
+        assert_eq!(choose_install_dir(None, Some(r"D:\RuTree")), r"D:\RuTree");
+        assert_eq!(
+            choose_install_dir(Some(r"E:\Custom"), Some(r"D:\RuTree")),
+            r"E:\Custom"
+        );
+        assert_eq!(choose_install_dir(None, None), default_dir());
         assert_eq!(normalize("e:/RuTree").unwrap(), r"E:\RuTree");
         if env::var_os("LOCALAPPDATA").is_some() {
             assert_eq!(

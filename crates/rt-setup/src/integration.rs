@@ -69,6 +69,26 @@ pub fn location() -> Option<String> {
         .ok()
 }
 
+/// Read the previously installed directory from either registry location,
+/// accepting only paths that still contain a RuTree installation.
+pub fn detected_install() -> Option<String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let mut raw = hkcu
+        .open_subkey(KEY)
+        .ok()
+        .and_then(|key| key.get_value::<String, _>("InstallLocation").ok());
+    if raw.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        raw = hkcu
+            .open_subkey(SOFTWARE)
+            .ok()
+            .and_then(|key| key.get_value::<String, _>("InstallDir").ok());
+    }
+    let dir = crate::options::normalize(raw.as_deref()?.trim()).ok()?;
+    let path = Path::new(&dir);
+    (path.is_dir() && (path.join(APP).is_file() || path.join("install.json").is_file()))
+        .then_some(dir)
+}
+
 pub fn unregister(dir: &str) -> io::Result<()> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     for (key, field) in [(KEY, "InstallLocation"), (SOFTWARE, "InstallDir")] {

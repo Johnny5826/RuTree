@@ -108,6 +108,7 @@ struct WizardApp {
     focus: FocusHandle,
     logo: Arc<RenderImage>,
     page: Page,
+    detected: Option<String>,
 }
 
 // Keep the entered environment variable on the result page only if it still
@@ -234,6 +235,11 @@ impl WizardApp {
         window.on_window_should_close(cx, move |_, cx| {
             wizard.update(cx, Self::should_close).unwrap_or(true)
         });
+        let detected = if options.uninstall {
+            None
+        } else {
+            integration::detected_install()
+        };
         Self {
             options,
             dir,
@@ -242,7 +248,14 @@ impl WizardApp {
             focus,
             logo,
             page: Page::Options,
+            detected,
         }
+    }
+
+    fn upgrades_existing(&self) -> bool {
+        self.detected.as_deref().is_some_and(|detected| {
+            normalize(&self.dir).is_ok_and(|current| current.eq_ignore_ascii_case(detected))
+        })
     }
 
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -539,6 +552,13 @@ impl WizardApp {
                         .h(px(30.)),
                     ),
             )
+            .when(self.upgrades_existing(), |el| {
+                el.child(label(
+                    "检测到已安装的 RuTree，将覆盖更新到此目录（书签、配置和用户数据保留）。",
+                    13.,
+                    Palette::accent(),
+                ))
+            })
             .child(separator())
             .child(self.checkbox(
                 "创建桌面快捷方式",

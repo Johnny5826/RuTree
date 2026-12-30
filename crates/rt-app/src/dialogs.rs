@@ -7,7 +7,7 @@ use crate::{
     widgets::{StyleKind::*, *},
 };
 use gpui::{prelude::*, *};
-use rt_core::{LogScope, ResetMode, ThemeKind, APP_VERSION};
+use rt_core::{LogScope, ResetMode, SshClientKind, ThemeKind, APP_VERSION};
 
 pub fn labels(kind: Dialog) -> (&'static str, &'static str) {
     use Dialog::*;
@@ -57,7 +57,9 @@ fn radio(on: bool) -> Div {
 }
 impl AppView {
     fn form_input(&self, i: usize, label: &'static str, browse: bool, cx: &Context<Self>) -> Div {
-        let exe = self.m.form.kind == Some(Dialog::Settings) && i == 1;
+        let settings = self.m.form.kind == Some(Dialog::Settings);
+        let is_git = settings && i == 1;
+        let exe = settings && matches!(i, 1 | 4 | 7);
         let mut line = row()
             .gap(px(7.))
             .child(space().child(self.field(Field::Form(i))));
@@ -71,7 +73,7 @@ impl AppView {
                 move |v, _, cx| v.browse(i, exe, cx),
             ))
         }
-        if exe {
+        if is_git {
             line = line.child(button(
                 "git-test",
                 "测试",
@@ -86,6 +88,21 @@ impl AppView {
             .flex_none()
             .child(small(label))
             .child(line)
+    }
+    fn file_input(&self, i: usize, label: &'static str, cx: &Context<Self>) -> Div {
+        col().gap(px(4.)).flex_none().child(small(label)).child(
+            row()
+                .gap(px(7.))
+                .child(space().child(self.field(Field::Form(i))))
+                .child(button(
+                    ("browse-file", i),
+                    "浏览…",
+                    Normal,
+                    self.m.busy.is_none(),
+                    cx,
+                    move |v, _, cx| v.browse_file(i, cx),
+                )),
+        )
     }
     fn option(&self, i: usize, label: &'static str, cx: &Context<Self>) -> Stateful<Div> {
         check(
@@ -254,6 +271,7 @@ impl AppView {
             (Icon::Settings, "常规"),
             (Icon::Files, "外观"),
             (Icon::Branch, "Git"),
+            (Icon::Cloud, "SSH"),
             (Icon::Tree, "关于"),
         ]
         .into_iter()
@@ -276,11 +294,17 @@ impl AppView {
                 move |v, _, _| {
                     v.m.form.section = i;
                     v.m.form.error.clear();
+                    v.m.form.info.clear();
                     v.next_focus = Some(v.form_fields().first().copied())
                 },
             ))
         }
-        let mut body = fill_col().p(px(20.)).gap(px(15.));
+        let mut body = col()
+            .id("settings-body")
+            .flex_1()
+            .overflow_y_scroll()
+            .p(px(20.))
+            .gap(px(15.));
         match section {
             0 => {
                 body = body
@@ -315,9 +339,13 @@ impl AppView {
             }
             1 => {
                 let mut cards = row().gap(px(15.));
-                for (i, (kind, name)) in [(ThemeKind::Light, "浅色"), (ThemeKind::Dark, "深色")]
-                    .into_iter()
-                    .enumerate()
+                for (i, (kind, name)) in [
+                    (ThemeKind::Light, "浅色"),
+                    (ThemeKind::Dark, "深色"),
+                    (ThemeKind::System, "跟随系统"),
+                ]
+                .into_iter()
+                .enumerate()
                 {
                     let [side, bg, selection] = P::preview(kind);
                     let chosen = draft.theme == kind;
@@ -393,6 +421,110 @@ impl AppView {
                     .child(note(
                         "新建仓库时写入该仓库的 user.name / user.email；现有仓库与全局 Git 配置保持不变。",
                     ))
+            }
+            3 => {
+                let ssh = &self.m.form.ssh;
+                let open = ssh.client == SshClientKind::OpenSsh;
+                let mut clients = row().gap(px(25.));
+                for (i, (kind, name)) in [
+                    (SshClientKind::OpenSsh, "OpenSSH"),
+                    (SshClientKind::Plink, "PuTTY / Plink"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    clients = clients.child(action(
+                        ("ssh-client", i),
+                        row()
+                            .gap(px(6.))
+                            .child(radio(ssh.client == kind))
+                            .child(name),
+                        true,
+                        cx,
+                        move |v, _, _| {
+                            v.m.form.ssh.client = kind;
+                            v.m.form.error.clear();
+                            v.m.form.info.clear();
+                            v.next_focus = Some(v.form_fields().first().copied());
+                        },
+                    ))
+                }
+                body = body
+                    .gap(px(10.))
+                    .child(bold("SSH 设置").flex_none())
+                    .child(small("SSH 客户端").flex_none())
+                    .child(clients.flex_none());
+                if open {
+                    body = body
+                        .child(self.form_input(
+                            4,
+                            "OpenSSH 可执行文件（留空自动检测 ssh.exe）",
+                            true,
+                            cx,
+                        ))
+                        .child(self.file_input(5, "私钥文件（可选，-i）", cx))
+                        .child(self.file_input(
+                            6,
+                            "SSH 配置文件（可选，-F；默认 ~/.ssh/config）",
+                            cx,
+                        ))
+                        .child(check(
+                            ("ssh-agent", 0usize),
+                            "使用 SSH Agent（OpenSSH Agent / 系统 ssh-agent）",
+                            ssh.use_agent,
+                            self.m.busy.is_none(),
+                            cx,
+                            |v, _, _| v.m.form.ssh.use_agent = !v.m.form.ssh.use_agent,
+                        ))
+                        .child(check(
+                            ("ssh-accept", 0usize),
+                            "首次连接自动接受主机密钥 (StrictHostKeyChecking=accept-new)",
+                            ssh.accept_new_host,
+                            self.m.busy.is_none(),
+                            cx,
+                            |v, _, _| {
+                                v.m.form.ssh.accept_new_host = !v.m.form.ssh.accept_new_host
+                            },
+                        ));
+                } else {
+                    body = body
+                        .child(self.form_input(
+                            7,
+                            "Plink 可执行文件（留空自动检测 plink.exe）",
+                            true,
+                            cx,
+                        ))
+                        .child(self.file_input(8, "PuTTY 私钥（.ppk，可选，-i）", cx));
+                }
+                body = body
+                    .child(line().flex_none())
+                    .child(
+                        row().flex_none().child(button(
+                            "ssh-test",
+                            "测试 SSH",
+                            Normal,
+                            self.m.busy.is_none(),
+                            cx,
+                            |v, _, cx| v.test_ssh(cx),
+                        )),
+                    );
+                let saved_error = !self.m.ssh_error.is_empty();
+                let hint = if !self.m.form.info.is_empty() {
+                    note(self.m.form.info.clone()).text_color(P::success())
+                } else if saved_error {
+                    note(format!("已保存的 SSH 配置无效：{}", self.m.ssh_error))
+                        .text_color(P::error())
+                } else {
+                    note(match ssh.client {
+                        SshClientKind::OpenSsh => {
+                            "通过 GIT_SSH_COMMAND 调用 OpenSSH（BatchMode=yes 非交互）；受口令保护的私钥请先加载到 ssh-agent。"
+                        }
+                        SshClientKind::Plink => {
+                            "通过 GIT_SSH_COMMAND 调用 PuTTY/Plink（-batch 非交互）；请先在 Pageant 中加载 .ppk 或指定 .ppk 文件。"
+                        }
+                    })
+                };
+                body = body.child(hint.flex_none());
             }
             _ => body = body.child(self.about()),
         }

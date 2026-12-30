@@ -24,6 +24,8 @@ pub type GitResult<T> = Result<T, GitError>;
 #[derive(Debug, Clone)]
 pub struct Git {
     pub(crate) program: PathBuf,
+    pub(crate) ssh_command: Option<String>,
+    pub(crate) ssh_variant: Option<String>,
 }
 #[derive(Debug)]
 pub(crate) struct CmdOutput {
@@ -66,7 +68,23 @@ impl Git {
     pub fn with_program(program: impl Into<PathBuf>) -> Self {
         Self {
             program: program.into(),
+            ssh_command: None,
+            ssh_variant: None,
         }
+    }
+    /// Apply SSH preferences to every Git invocation made through this handle.
+    /// On error the previous SSH configuration is left untouched.
+    pub fn apply_ssh(&mut self, ssh: &crate::ssh::SshConfig) -> GitResult<()> {
+        let inv = ssh.invocation(Some(&self.program))?;
+        self.ssh_command = Some(inv.command);
+        self.ssh_variant = Some(inv.variant.to_string());
+        Ok(())
+    }
+    pub fn ssh_command(&self) -> Option<&str> {
+        self.ssh_command.as_deref()
+    }
+    pub fn ssh_variant(&self) -> Option<&str> {
+        self.ssh_variant.as_deref()
     }
     pub fn program(&self) -> &Path {
         &self.program
@@ -126,6 +144,14 @@ impl Git {
         }
         for (k, v) in envs {
             c.env(k, v);
+        }
+        // Let Git route ssh:// and scp-like remotes through the configured
+        // OpenSSH / Plink client (including key, config and agent options).
+        if let Some(cmd) = &self.ssh_command {
+            c.env("GIT_SSH_COMMAND", cmd);
+        }
+        if let Some(variant) = &self.ssh_variant {
+            c.env("GIT_SSH_VARIANT", variant);
         }
         if let Some(d) = cwd {
             c.current_dir(d);

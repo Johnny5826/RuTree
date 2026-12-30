@@ -30,11 +30,16 @@ impl Git {
     pub fn with_program(program: impl Into<PathBuf>) -> Self;
     pub fn program(&self) -> &Path;
     pub fn version(&self) -> GitResult<String>; // "git version 2.53.0.windows.1"
+    /// 按 SshConfig 构造 GIT_SSH_COMMAND / GIT_SSH_VARIANT 并附加到此句柄（校验可执行文件与密钥/配置文件存在）。
+    /// 失败时保留旧配置不变。
+    pub fn apply_ssh(&mut self, ssh: &SshConfig) -> GitResult<()>;
+    pub fn ssh_command(&self) -> Option<&str>;
+    pub fn ssh_variant(&self) -> Option<&str>;
 }
 ```
 
 所有带 `repo: &Path` 的方法都接受工作区任意子目录，内部用 `git -C` / `rev-parse --show-toplevel` 解析仓库根。
-所有 `Git` 调用设置 `GIT_TERMINAL_PROMPT=0`、`LC_ALL=C`、`LANG=C`、`GIT_LITERAL_PATHSPECS=1`，禁止分页与外部 diff，路径不做 octal 转义；不得弹交互式编辑器或凭据提示。仓库路径与 `FileChange.path` 一律用 `/` 分隔、相对于仓库根、不带前导 `./`。Windows 返回的路径不要带 `\\?\` 前缀。`GIT_LITERAL_PATHSPECS=1` 保证含 `[`、`*`、`?`、`:(...)` 的文件名按字面路径处理，不会作为 glob 或 pathspec 魔法匹配其它文件。
+所有 `Git` 调用设置 `GIT_TERMINAL_PROMPT=0`、`LC_ALL=C`、`LANG=C`、`GIT_LITERAL_PATHSPECS=1`，禁止分页与外部 diff，路径不做 octal 转义；不得弹交互式编辑器或凭据提示。仓库路径与 `FileChange.path` 一律用 `/` 分隔、相对于仓库根、不带前导 `./`。Windows 返回的路径不要带 `\\?\` 前缀。`GIT_LITERAL_PATHSPECS=1` 保证含 `[`、`*`、`?`、`:(...)` 的文件名按字面路径处理，不会作为 glob 或 pathspec 魔法匹配其它文件。若句柄已通过 `apply_ssh` 附加 SSH 配置，每次调用还会注入 `GIT_SSH_COMMAND` 与 `GIT_SSH_VARIANT`（OpenSSH 为 `ssh`，Plink 为 `plink`），使所有 `ssh://`/`git@host:path` 远程操作（clone/fetch/pull/push 等）统一走所选客户端。
 
 ## 2. 数据模型
 
@@ -45,7 +50,7 @@ pub enum LogScope { Current, All } // 枚举仍 Default = All（底层查询默�
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ThemeKind { Light, Dark } // Default = Light
+pub enum ThemeKind { Light, Dark, System } // serde: "light" | "dark" | "system"；Default = Light；System 由 rt-app 解析 Windows 个性化设置
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -366,7 +371,34 @@ pub struct AppConfig {
     pub clone_dir: Option<PathBuf>,
     pub user_name: Option<String>, // 设置页展示/写入新仓库默认身份（仅在 init 时用作 git config 时可留空）
     pub user_email: Option<String>,
+    pub ssh: SshConfig,            // #[serde(default)]，旧配置缺少该字段时使用默认 OpenSSH 自动检测
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SshConfig {
+    pub client: SshClientKind,       // OpenSsh(默认，"openssh") | Plink("plink")
+    pub openssh_path: Option<PathBuf>, // None 时依次自动检测 RUTREE_SSH、PATH、System32\OpenSSH、Git 自带 OpenSSH 等
+    pub private_key: Option<PathBuf>,  // OpenSSH：-i；支持 ~ 扩展
+    pub config_file: Option<PathBuf>,  // OpenSSH：-F
+    pub use_agent: bool,               // 默认 true；为 false 且指定私钥时追加 -o IdentitiesOnly=yes
+    pub accept_new_host: bool,         // 默认 true：-o StrictHostKeyChecking=accept-new
+    pub plink_path: Option<PathBuf>,   // Plink：None 时自动检测 plink.exe
+    pub ppk_key: Option<PathBuf>,      // Plink：-i <key.ppk>
+}
+pub struct SshInvocation { pub command: String, pub variant: &'static str, pub program: PathBuf, pub client: SshClientKind }
+impl SshConfig {
+    pub fn resolve_openssh(&self, git_program: Option<&Path>) -> Option<PathBuf>;
+    pub fn resolve_plink(&self) -> Option<PathBuf>;
+    /// 构造 GIT_SSH_COMMAND（POSIX 单引号安全转义，路径统一为 `/`）与 variant；校验可执行文件/密钥/配置文件存在。
+    /// OpenSSH：'<ssh>' -o BatchMode=yes [-o StrictHostKeyChecking=accept-new] [-F '<cfg>'] [-i '<key>' [-o IdentitiesOnly=yes]]
+    /// Plink： '<plink>' -batch [-i '<ppk>']
+    pub fn invocation(&self, git_program: Option<&Path>) -> GitResult<SshInvocation>;
+    /// 校验配置并执行 `<client> -V`（CREATE_NO_WINDOW），返回版本与路径摘要。
+    pub fn test(&self, git_program: Option<&Path>) -> GitResult<String>;
+}
+pub fn quote_ssh_path(path: &Path) -> String;
+```
 
 pub fn config_dir() -> PathBuf; // Windows: %APPDATA%\RuTree；其他: dirs::config_dir()/RuTree
 pub fn config_file(data_dir: Option<&Path>) -> PathBuf; // data_dir 优先，否则 config_dir()/config.json
@@ -402,7 +434,7 @@ impl Git {
 
 ## 7. 质量要求
 
-- `cargo test -p rt-core` 覆盖：仓库校验/非仓库、空仓库、状态解析（含暂存+未暂存、重命名、未跟踪、冲突）、暂存/取消暂存、提交（普通/amend/空消息/无改动）、diff 解析（增删改、多 hunk、二进制、重命名、根提交）、分支创建/检出/删除、合并快进/非快进/冲突、取消合并、变基与冲突继续/中止、拣选、重置、标签、stash push/apply/pop/drop、远程 add/fetch/pull/push/clone（用本地 bare 仓库，不联网）、init、书签/配置持久化与损坏恢复、graph 行不变量（每行 bottoms 与下一行 tops 一致、颜色/轨道合法）、demo 仓库。
+- `cargo test -p rt-core` 覆盖：仓库校验/非仓库、空仓库、状态解析（含暂存+未暂存、重命名、未跟踪、冲突）、暂存/取消暂存、提交（普通/amend/空消息/无改动）、diff 解析（增删改、多 hunk、二进制、重命名、根提交）、分支创建/检出/删除、合并快进/非快进/冲突、取消合并、变基与冲突继续/中止、拣选、重置、标签、stash push/apply/pop/drop、远程 add/fetch/pull/push/clone（用本地 bare 仓库，不联网）、init、书签/配置持久化与损坏恢复、graph 行不变量（每行 bottoms 与下一行 tops 一致、颜色/轨道合法）、demo 仓库、SSH 配置（OpenSSH/Plink 命令构造、空格/撇号/中文路径单引号转义、`~` 展开、Agent/IdentitiesOnly/StrictHostKeyChecking 选项、缺失文件错误、`system` 主题与旧配置兼容）。
 - 代码通过 `cargo fmt --all -- --check` 与 `cargo clippy -p rt-core --all-targets -- -D warnings`。
 - 不调用 shell 拼接字符串执行（除 Windows 下找不到 git 时可用 `where`），参数一律以 argv 传递；严格校验用户输入的路径/分支名（不把以 `-` 开头的名称作为选项传给 git，必要时用 `--` 或拒绝）。
 - 在 `crates/rt-core/WORKLOG.md` 记录实现进度、测试命令与结果、已知限制。

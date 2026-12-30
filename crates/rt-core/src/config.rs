@@ -1,5 +1,6 @@
 use crate::model::*;
 use crate::process::{canonical_path, Git, GitError, GitResult};
+use crate::ssh::SshConfig;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -71,6 +72,7 @@ pub struct AppConfig {
     pub clone_dir: Option<PathBuf>,
     pub user_name: Option<String>,
     pub user_email: Option<String>,
+    pub ssh: SshConfig,
 }
 pub fn config_dir() -> PathBuf {
     if cfg!(windows) {

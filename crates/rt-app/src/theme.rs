@@ -19,6 +19,52 @@ pub fn use_mono(enabled: bool) {
     HAS_MONO.set(enabled)
 }
 
+/// Ask Windows whether apps should use the dark theme
+/// (`AppsUseLightTheme` DWORD: 0 = dark, 1 = light). Unknown/missing => light.
+#[cfg(windows)]
+fn system_prefers_dark() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: *mut c_void,
+            psubkey: *const u16,
+            pvvalue: *const u16,
+            dwflags: u32,
+            pdwtype: *mut u32,
+            pvdata: *mut c_void,
+            pcbdata: *mut u32,
+        ) -> i32;
+    }
+    const HKEY_CURRENT_USER: *mut c_void = (0x8000_0001u32 as i32 as isize) as *mut c_void;
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    const ERROR_SUCCESS: i32 = 0;
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 1;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    // SAFETY: both strings are NUL-terminated UTF-16 buffers that outlive the
+    // call and `data`/`size` describe a valid DWORD output buffer.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32).cast::<c_void>(),
+            &mut size,
+        )
+    };
+    rc == ERROR_SUCCESS && data == 0
+}
+#[cfg(not(windows))]
+fn system_prefers_dark() -> bool {
+    false
+}
+
 pub struct Palette;
 macro_rules! colors {
     ($($name:ident: $light:expr, $dark:expr;)*)=>{$(
@@ -26,8 +72,21 @@ macro_rules! colors {
     )*};
 }
 impl Palette {
+    pub fn resolve_dark_with(kind: ThemeKind, system_dark: bool) -> bool {
+        match kind {
+            ThemeKind::Light => false,
+            ThemeKind::Dark => true,
+            ThemeKind::System => system_dark,
+        }
+    }
+    pub fn resolve_dark(kind: ThemeKind) -> bool {
+        Self::resolve_dark_with(kind, system_prefers_dark())
+    }
     pub fn apply(kind: ThemeKind) {
-        DARK.set(kind == ThemeKind::Dark)
+        DARK.set(Self::resolve_dark(kind))
+    }
+    pub fn is_dark() -> bool {
+        DARK.get()
     }
     colors! {
         window:0xeef0f2,0x1e2126; toolbar:0xf7f8f9,0x252a31; sidebar:0xf2f3f5,0x20242a;
@@ -85,9 +144,11 @@ impl Palette {
         }
     }
     pub fn preview(kind: ThemeKind) -> [Rgba; 3] {
-        match kind {
-            ThemeKind::Light => [rgb(0xf2f3f5), rgb(0xffffff), rgb(0xcfe4fb)],
-            ThemeKind::Dark => [rgb(0x20242a), rgb(0x1b1e23), rgb(0x26486e)],
+        let dark = Self::resolve_dark(kind);
+        if dark {
+            [rgb(0x20242a), rgb(0x1b1e23), rgb(0x26486e)]
+        } else {
+            [rgb(0xf2f3f5), rgb(0xffffff), rgb(0xcfe4fb)]
         }
     }
 }

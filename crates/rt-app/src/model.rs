@@ -126,6 +126,7 @@ pub struct Form {
     pub manual_dest: bool,
     pub dropdown: bool,
     pub prefs: UiPrefs,
+    pub ssh: SshConfig,
     pub confirm: Option<Confirmation>,
 }
 
@@ -202,6 +203,7 @@ pub struct AppModel {
     pub start: Option<Args>,
     pub demo_page: Option<Page>,
     pub failure: String,
+    pub ssh_error: String,
 }
 impl AppModel {
     pub fn new(args: Args) -> Self {
@@ -252,6 +254,7 @@ impl AppModel {
             counter: 0,
             save_request: 0,
             failure: String::new(),
+            ssh_error: String::new(),
         }
     }
     pub fn ticket(&mut self) -> u64 {

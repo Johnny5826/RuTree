@@ -61,10 +61,19 @@ impl AppView {
             return;
         };
         let custom = self.m.config.git_path.clone();
+        let ssh_cfg = self.m.config.ssh.clone();
         self.m.busy = Some("正在检测 Git…");
         self.background(
             cx,
-            move || detect(custom),
+            move || {
+                detect(custom).map(|(mut git, version)| {
+                    // Network operations use GIT_SSH_COMMAND built from the saved
+                    // SSH preferences; a broken config never blocks startup, it
+                    // is surfaced in Settings → SSH instead.
+                    let ssh_err = git.apply_ssh(&ssh_cfg).err().map(|e| e.to_string());
+                    (git, version, ssh_err)
+                })
+            },
             move |v, res, cx| {
                 v.m.busy = None;
                 match res {
@@ -73,9 +82,10 @@ impl AppView {
                         v.toast(format!("Git 不可用，请在设置中检查路径。{e}"), true, cx);
                         return;
                     }
-                    Ok((git, version)) => {
+                    Ok((git, version, ssh_err)) => {
                         v.m.git = git;
-                        v.m.version = version
+                        v.m.version = version;
+                        v.m.ssh_error = ssh_err.unwrap_or_default();
                     }
                 }
                 if args.demo {

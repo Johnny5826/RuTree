@@ -277,6 +277,26 @@ fn reference_colors_differ_and_themes_switch() {
     let light = P::content();
     P::apply(ThemeKind::Dark);
     assert_ne!(light, P::content());
+    P::apply(ThemeKind::Light);
+    assert!(!P::resolve_dark(ThemeKind::Light));
+    assert!(P::resolve_dark(ThemeKind::Dark));
+    assert!(!P::resolve_dark_with(ThemeKind::System, false));
+    assert!(P::resolve_dark_with(ThemeKind::System, true));
+    // Explicit themes ignore the OS preference.
+    assert!(!P::resolve_dark_with(ThemeKind::Light, true));
+    assert!(P::resolve_dark_with(ThemeKind::Dark, false));
+    // "跟随系统" resolves to exactly one of the two concrete palettes.
+    let system_dark = P::resolve_dark(ThemeKind::System);
+    assert_eq!(
+        P::preview(ThemeKind::System),
+        P::preview(if system_dark {
+            ThemeKind::Dark
+        } else {
+            ThemeKind::Light
+        })
+    );
+    P::apply(ThemeKind::System);
+    assert_eq!(P::is_dark(), system_dark);
     P::apply(ThemeKind::Light)
 }
 #[test]
@@ -381,6 +401,7 @@ fn shortcuts_are_scoped() {
 #[test]
 fn form_focus_order_skips_hidden_fields() {
     assert_eq!(form_slots(Dialog::Settings, 2), [1, 2, 3]);
+    assert_eq!(form_slots(Dialog::Settings, 3), [4, 5, 6, 7, 8]);
     assert_eq!(form_slots(Dialog::EditRemote, 0), [1]);
     assert!(form_slots(Dialog::Settings, 1).is_empty());
     assert_eq!(form_slots(Dialog::Tag, 0), [0, 1, 2])

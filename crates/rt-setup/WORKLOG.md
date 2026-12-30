@@ -48,3 +48,13 @@
 
 - 主程序修复 `rt-core` 启动 `git.exe` 时持续弹出黑色控制台窗口（增加 CREATE_NO_WINDOW）后重新构建安装包；安装器代码未变。
 - 最新客户端 `dist\RuTree\RuTree.exe`：26.4 MB，SHA256 `F7E507D6F81C5F59485D2311B4CA2B51C7519576E4BA90BD11009C9F2BCB6EBD`；最新安装器 `dist\RuTree-Setup-0.1.0.exe`：42,902,016 字节，SHA256 `5A21AFE44FF3D51E9DC8BC524897CBBA690575D65E5406C57115D5548D6E126B`。
+
+## 安装器自动检测已安装的 RuTree 路径（2026-12-30 晚八）
+
+- 需求：重新运行安装器时没有自动检测已安装的 RuTree 路径。
+- `options.rs`：新增 `choose_install_dir(explicit, detected)`（显式 `--dir` → 检测到的已有安装 → `default_dir()`），帮助文本与 `--dir` 说明更新为「默认自动沿用已安装的 RuTree 目录，否则 `%LOCALAPPDATA%\Programs\RuTree`」；补单元测试（检测值优先、显式覆盖、回退默认）。
+- `integration.rs`：新增 `detected_install()`：读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\RuTree\InstallLocation`，为空/缺失时回退 `HKCU\Software\RuTree\InstallDir`；经 `options::normalize` 规范化后仅当目录存在且包含 `RuTree.exe` 或 `install.json` 才返回，避免陈旧/无效注册表路径被预填。
+- `engine.rs::directory`：非卸载且未显式 `--dir` 时返回 `choose_install_dir(None, detected_install())`，GUI 向导与 `--silent` 安装均生效；显式 `--dir` 仍最优先；卸载流程保持「当前 exe 所在目录 → 注册表 → 默认目录」。
+- `gui.rs`：`WizardApp` 记录检测结果，仅当输入目录规范化后仍等于检测目录时在路径下方显示蓝色提示「检测到已安装的 RuTree，将覆盖更新到此目录（书签、配置和用户数据保留）。」，改选其他目录后提示消失；安装向导截图 `docs/screenshots/installer.png` 已更新。
+- 验证：本机存在真实安装 `D:\RuTree`（`HKCU` 两处注册表值均指向它，目录含 `RuTree.exe`/`install.json`）；不传 `--dir` 启动最终 `dist\RuTree-Setup-0.1.0.exe`，向导自动预填 `D:\RuTree` 并显示检测提示（769×585 真实截图核对，未点击「开始安装」，未覆盖真实安装）。
+- 最终产物（文档与截图更新后重新打包）：负载 31 文件、29,980,908 字节；`dist\RuTree-Setup-0.1.0.exe` 43,164,160 字节，SHA256 `47D6FECAF1FC93047793AB4C0D1D64937133EB49E08646CB06BCE994AC3F37CE`；客户端 `dist\RuTree\RuTree.exe` 26.5 MB，SHA256 `4181875C1FC663D7DFA2930D68A274B02A6BB6E4D9848BF82E1AC154E9655883`。工作区 96 测试、clippy、fmt 通过。

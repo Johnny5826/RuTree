@@ -70,3 +70,13 @@
 - `cargo test -p rt-core --offline --locked`：通过，27 个测试全部通过（4 个单元测试、6 个 `core` 集成测试、17 个 `extended` 集成测试），无失败；Doc-tests 0 个。
 - `cargo clippy -p rt-core --all-targets --offline --locked -- -D warnings`：通过，无警告。
 - `cargo fmt -p rt-core -- --check`：通过，格式无需修改。
+
+## 主题跟随系统与 SSH 配置（2026-12-30 晚八）
+
+- `ThemeKind` 增加 `System`（serde `"system"`，旧配置 `"light"`/`"dark"` 与缺少 `ssh` 字段均向后兼容），默认仍为 `Light`。
+- 新增 `crates/rt-core/src/ssh.rs`（顶层 re-export）：`SshClientKind::{OpenSsh, Plink}`、`SshConfig`（`client`、`openssh_path`、`private_key`、`config_file`、`use_agent`、`accept_new_host`、`plink_path`、`ppk_key`，`#[serde(default)]`）、`SshInvocation`、`quote_ssh_path`、`openssh_candidates`、`plink_candidates`、`SshConfig::resolve_openssh/resolve_plink/invocation/test`；支持 `~` 展开，OpenSSH 自动检测 `RUTREE_SSH` → `PATH` → `C:\Windows\System32\OpenSSH\ssh.exe` → Git for Windows 自带 `usr\bin\ssh.exe`（含从当前 git.exe 祖先目录推导），可执行文件/私钥/配置文件均校验存在。
+- `GIT_SSH_COMMAND` 构造：OpenSSH `'<ssh>' -o BatchMode=yes [-o StrictHostKeyChecking=accept-new] [-F '<cfg>'] [-i '<key>' [-o IdentitiesOnly=yes]]`（`GIT_SSH_VARIANT=ssh`）；Plink `'<plink>' -batch [-i '<ppk>']`（variant `plink`）；路径统一 `/` 并做 POSIX 单引号转义（含空格、撇号）。`test()` 以 `CREATE_NO_WINDOW` 执行 `<client> -V` 返回版本摘要。
+- `Git` 句柄新增 `ssh_command`/`ssh_variant` 字段与 `apply_ssh(&SshConfig)`、`ssh_command()`、`ssh_variant()`；`run_env` 注入 `GIT_SSH_COMMAND` / `GIT_SSH_VARIANT`（失败不影响旧配置）。
+- `AppConfig` 新增 `ssh: SshConfig`（`#[serde(default)]`）。
+- 测试：新增 `ssh::tests` 6 个（OpenSSH 默认/Agent 选项、空格/撇号/配置文件引号转义、Plink `-batch`+`.ppk`、缺失文件报错、`~` 展开、配置往返与 `system` 主题/旧配置兼容）。`cargo test -p rt-core --offline --locked`：33 通过（10 lib + 6 core + 17 extended），clippy/fmt 通过。
+- 真实链路验证：临时集成测试中以 `SshConfig::default()` 生成 `'C:/Windows/System32/OpenSSH/ssh.exe' -o BatchMode=yes -o StrictHostKeyChecking=accept-new`，`Git::clone_repo("git@github.com:Johnny5826/RuTree.git", …)` 成功（验证后已删除临时测试文件，未留在仓库）。

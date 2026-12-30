@@ -153,6 +153,7 @@ impl AppView {
                     RULE,
                     ("浅色主题", "", Theme(ThemeKind::Light)),
                     ("深色主题", "", Theme(ThemeKind::Dark)),
+                    ("跟随系统", "", Theme(ThemeKind::System)),
                     RULE,
                 ];
                 let keys = [

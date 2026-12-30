@@ -1,6 +1,6 @@
 use crate::{
     integration,
-    options::{default_dir, normalize, within, Options, APP, PRODUCT, VERSION},
+    options::{choose_install_dir, default_dir, normalize, within, Options, APP, PRODUCT, VERSION},
     payload::{self, unpack::Entry},
 };
 use serde::{Deserialize, Serialize};
@@ -47,8 +47,11 @@ pub fn directory(options: &Options) -> String {
         if let Some(dir) = integration::location() {
             return dir;
         }
+        return default_dir();
     }
-    default_dir()
+    // A fresh install without --dir also becomes an in-place upgrade when a
+    // previous RuTree installation is registered in HKCU.
+    choose_install_dir(None, integration::detected_install().as_deref())
 }
 
 fn entries(bytes: &[u8]) -> io::Result<Vec<Entry<'_>>> {

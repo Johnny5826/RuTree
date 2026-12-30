@@ -27,16 +27,17 @@
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **rt-core** 不知道 GPUI，也不持有任何全局可变状态；`Git` 句柄只保存 `git` 可执行文件路径，`Clone + Send + Sync`，所有函数均可在后台线程安全调用。
+- **rt-core** 不知道 GPUI，也不持有任何全局可变状态；`Git` 句柄保存 `git` 可执行文件路径以及可选的 `GIT_SSH_COMMAND` / `GIT_SSH_VARIANT`，`Clone + Send + Sync`，所有函数均可在后台线程安全调用。
 - **rt-app** 是单窗口立即模式 UI 的保留模式外壳：`AppModel` 保存所有状态，`AppView` 实现 `Render`，每帧根据状态生成 GPUI 元素树；交互通过 `cx.listener` 修改 `AppView`/`AppModel` 后 `cx.notify()` 触发重绘。
-- 不使用 `unsafe`；唯一的外部进程执行是 `git`（参数数组）与用户触发的 `explorer.exe`/`cmd.exe`。
+- 主程序不使用 `unsafe` 执行外部命令；唯一的小段 `unsafe` 在 `theme.rs` 中通过 `advapi32!RegGetValueW` 只读查询 Windows 个性化设置（`AppsUseLightTheme`）。外部进程执行包括 `git`（参数数组）、SSH 客户端版本测试（OpenSSH/Plink `-V`）以及用户触发的 `explorer.exe`/`cmd.exe`；安装器使用少量 Win32/注册表 API。
 
 ## 2. 核心引擎关键设计
 
 ### 2.1 Git 进程封装（`process.rs`）
 
-- 每次调用都注入 `-c core.quotepath=false -c color.ui=false`，环境变量 `GIT_TERMINAL_PROMPT=0`、`GIT_EDITOR=true`、`GIT_PAGER=cat`、`PAGER=cat`、`GIT_EXTERNAL_DIFF=`、`LC_ALL=C`、`LANG=C`、`GIT_OPTIONAL_LOCKS=0`、`GIT_LITERAL_PATHSPECS=1`，避免交互式挂起与本地化解析差异，并保证 `pages/[id].tsx`、`[ab].txt` 等含通配字符的文件名按字面路径处理（不会误删/误暂存其它文件）。
+- 每次调用都注入 `-c core.quotepath=false -c color.ui=false`，环境变量 `GIT_TERMINAL_PROMPT=0`、`GIT_EDITOR=true`、`GIT_PAGER=cat`、`PAGER=cat`、`GIT_EXTERNAL_DIFF=`、`LC_ALL=C`、`LANG=C`、`GIT_OPTIONAL_LOCKS=0`、`GIT_LITERAL_PATHSPECS=1`，避免交互式挂起与本地化解析差异，并保证 `pages/[id].tsx`、`[ab].txt` 等含通配字符的文件名按字面路径处理（不会误删/误暂存其它文件）。若 `Git` 句柄已通过 `apply_ssh` 附加 SSH 配置，则额外注入 `GIT_SSH_COMMAND` 与 `GIT_SSH_VARIANT`，覆盖所有 clone/fetch/pull/push 等远程操作。
 - `run_env` 允许演示仓库生成时固定 `GIT_AUTHOR_DATE` / `GIT_COMMITTER_DATE`。
+- **SSH 配置（`ssh.rs`）**：`SshConfig`（`client` 默认 OpenSSH，可选 Plink；`openssh_path`、`private_key`、`config_file`、`use_agent`、`accept_new_host`、`plink_path`、`ppk_key`）持久化在 `AppConfig.ssh`（`#[serde(default)]` 兼容旧配置）。OpenSSH 自动检测顺序：`RUTREE_SSH`、`PATH` 中 `ssh.exe`、`C:\Windows\System32\OpenSSH\ssh.exe`、Program Files / `%LOCALAPPDATA%` 下 Git 的 `usr\bin\ssh.exe`，以及由当前 `git.exe` 祖先目录推导的 `<root>\usr\bin\ssh.exe`；可用 `openssh_path` 显式覆盖。`invocation()` 生成 `'<exe>' -o BatchMode=yes [-o StrictHostKeyChecking=accept-new] [-F '<cfg>'] [-i '<key>' [-o IdentitiesOnly=yes]]`（Plink：`'<plink>' -batch [-i '<ppk>']`），路径统一为 `/` 并用 POSIX 单引号转义（`'` → `'\''`），私钥/配置/可执行文件路径均先做 `~` 展开并校验存在。`test()` 以 `CREATE_NO_WINDOW` 运行 `<client> -V` 返回首行版本与路径。启动与保存设置时对 `Git` 句柄调用 `apply_ssh`：失败不阻塞启动，错误存入 `AppModel.ssh_error` 并在 SSH 设置页显示；保存设置时 SSH 校验失败则切换到 SSH 页且不关闭对话框。
 - `Git::discover` 依次检查 `RUTREE_GIT`、`PATH`、Windows 常见安装位置；`Git::with_program` 用于设置页自定义路径。
 - 路径：`canonical_path` / `strip_verbatim` 去除 `fs::canonicalize` 在 Windows 上添加的 `\\?\` 前缀；仓库内路径统一 `/` 分隔、相对仓库根。
 - 变更类操作返回 `OpOutcome { ok, summary, output, conflicts }`：Git 非 0 退出不抛 `Err`，失败摘要优先取 `fatal:`/`error:`/`CONFLICT` 行；仅基础设施错误（git 无法启动、路径不存在等）返回 `Err(GitError)`。
@@ -78,9 +79,9 @@
 
 ### 3.1 状态模型
 
-- `AppModel`（`model.rs`）：`config: AppConfig`、`dir`（`--data-dir`）、`git`、`version`、`repo: Option<RepoSnapshot>`、`revision`、各列表选中项 `Selection`、两块面板 `Panel`（历史历史/搜索各自独立的 `id/detail/preview/request/scroll`）、`working: Preview`、`details` LRU 缓存（≤64）、表单状态 `Form`、菜单、toast、`busy`、`generation` 与请求票据 `counter`。
-- `AppView`（`app.rs`）：持有 `AppModel`、15 个长期存在的 `TextInput` 实体（`Field` 枚举：保留的快捷输入槽、侧栏筛选、提交筛选、提交说明/描述、搜索页、四个列表筛选、文件状态搜索框、4 个通用表单槽）、焦点句柄、分栏拖动状态、文件状态排序方向与「提交选项」浮层开关。提交说明/描述与文件状态搜索框以 `frameless` 模式渲染（无独立边框），嵌入共享边框的提交说明框与搜索框；输入框不随对话框重建，打开表单时只 `set_value` 与更新 placeholder，保证焦点/IME 稳定。
-- `theme.rs`：线程本地 `DARK`/`HAS_MONO` 开关 + `Palette` 语义色（`colors!` 宏生成浅/深双值 getter）；`icons.rs` 用 24×24 描边 SVG 路径绘制全部图标与 RuTree 标志。
+- `AppModel`（`model.rs`）：`config: AppConfig`、`dir`（`--data-dir`）、`git`、`version`、`repo: Option<RepoSnapshot>`、`revision`、各列表选中项 `Selection`、两块面板 `Panel`（历史历史/搜索各自独立的 `id/detail/preview/request/scroll`）、`working: Preview`、`details` LRU 缓存（≤64）、表单状态 `Form`（含外观草稿 `prefs: UiPrefs` 与 SSH 草稿 `ssh: SshConfig`）、`ssh_error`、菜单、toast、`busy`、`generation` 与请求票据 `counter`。
+- `AppView`（`app.rs`）：持有 `AppModel`、20 个长期存在的 `TextInput` 实体（`Field` 枚举：保留的快捷输入槽、侧栏筛选、提交筛选、提交说明/描述、搜索页、四个列表筛选、文件状态搜索框、9 个通用表单槽 `Form(0..=8)`——0 克隆目录、1 Git 路径、2/3 用户名/邮箱、4–6 OpenSSH 可执行文件/私钥/配置文件、7–8 Plink 可执行文件/`.ppk`）、焦点句柄、分栏拖动状态、文件状态排序方向与「提交选项」浮层开关。提交说明/描述与文件状态搜索框以 `frameless` 模式渲染（无独立边框），嵌入共享边框的提交说明框与搜索框；输入框不随对话框重建，打开表单时只 `set_value` 与更新 placeholder，保证焦点/IME 稳定。应用启动后另有一个 0.9 秒间隔的前台轮询任务，仅在主题为「跟随系统」时读取系统主题并在变化时 `Palette::apply` + `cx.notify()`。
+- `theme.rs`：线程本地 `DARK`/`HAS_MONO` 开关 + `Palette` 语义色（`colors!` 宏生成浅/深双值 getter）；`ThemeKind::{Light, Dark, System}` 经 `Palette::resolve_dark_with(kind, system_dark)` 解析，`System` 在 Windows 上读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`（DWORD 0=深色，读取失败回退浅色），`preview(System)` 按当前系统方向返回预览色；`icons.rs` 用 24×24 描边 SVG 路径绘制全部图标与 RuTree 标志。
 
 ### 3.2 后台任务与竞态防护
 
@@ -94,13 +95,13 @@
 
 ### 3.3 主要数据流
 
-- **启动**：`AppModel::new(args)` 读取配置（`--demo` 自动隔离 `--data-dir`）→ `AppView::new` → `startup` 后台 `detect` 查找 Git 并读取版本 → `--demo` 调用 `Open::Demo`，否则依次尝试 `--repo` / 上次仓库 / 首个书签 → 后台 `open_repo`（校验、初始化/克隆/生成演示、加书签、`snapshot`）→ `accept`。
+- **启动**：`AppModel::new(args)` 读取配置（`--demo` 自动隔离 `--data-dir`）→ `AppView::new` → `startup` 后台 `detect` 查找 Git、读取版本并对新 `Git` 句柄调用 `apply_ssh(config.ssh)`（失败记录到 `ssh_error` 但不阻塞启动）→ `--demo` 调用 `Open::Demo`，否则依次尝试 `--repo` / 上次仓库 / 首个书签 → 后台 `open_repo`（校验、初始化/克隆/生成演示、加书签、`snapshot`）→ `accept`。
 - **open 成功**：`accept(snapshot)` 递增 `generation`、保留有效选择、重建工作区文件选择并异步加载其 diff、重建过滤列表并触发当前提交详情；`--demo-view` 在 `accept` 后打开对应对话框（`Confirm` 特殊处理为选中第一个未暂存文件并弹出丢弃确认）。
 - **刷新**：`refresh(head)` 后台 `snapshot`；若存在 revision 过滤且 ref 仍存在，则用 `history_for` 重新加载过滤历史，否则清除过滤；`accept` 替换状态。提交成功时 `head=true` 选中新 HEAD。
 - **选中提交**：`select_commit` 设置票据 → 命中缓存直接 `show_detail`，否则后台 `commit_detail` → 选择文件（保留原文件名）→ `load_diff` 后台计算 diff → `DiffData::new` 预处理行模型。
 - **文件状态**：`changes.rs` 渲染编辑器与四段列表；行点击/右键加载工作区 diff；按钮/右键菜单通过 `Operation` 枚举执行暂存、取消暂存、丢弃（确认框）、删除未跟踪或标记冲突已解决；`continue` 对合并状态切到文件状态并提示提交，对变基/拣选调用 `--continue`。
 - **命令分发**：`Command` 枚举统一描述工具栏、菜单、右键、快捷键和按钮动作；`AppView::enabled(cmd)` 集中计算可用性；`dispatch` 执行导航、剪贴板、偏好切换、外部程序或 `show(dialog)`/`perform(operation)`。
-- **对话框**：`forms.rs::show(kind)` 根据当前上下文初始化 `Form`（目标分支候选、默认远程、当前分支、重置目标提交、草稿设置等）与 4 个输入槽；`validated_submit` 做纯校验并构造 `Operation`/调用 `open`；`test_git(true)` 在后台验证 Git 路径后一次性应用设置草稿并刷新。`dialogs.rs` 只负责布局与命中区域，统一“遮罩 + 面板 + 页脚”结构，忙碌时覆盖遮挡层禁止关闭。
+- **对话框**：`forms.rs::show(kind)` 根据当前上下文初始化 `Form`（目标分支候选、默认远程、当前分支、重置目标提交、外观草稿 `prefs`、SSH 草稿 `ssh` 等）与 9 个输入槽；`validated_submit` 做纯校验并构造 `Operation`/调用 `open`；`test_git(true)` 在后台检测 Git、运行 `SshConfig::test` 并准备带 `GIT_SSH_COMMAND` 的 Git 句柄，成功时一次性应用设置草稿（含 `AppConfig.ssh`）、清空 `ssh_error` 并刷新；SSH 校验失败时切到 SSH 页显示错误且不保存。`test_ssh` 在后台运行草稿的 `ssh.test` 并显示成功/失败结果，`ssh_draft` 从 4–8 号输入框读取路径。`dialogs.rs` 只负责布局与命中区域，统一“遮罩 + 面板 + 页脚”结构，忙碌时覆盖遮挡层禁止关闭；设置页导航为常规/外观/Git/SSH/关于，内容区可滚动。
 
 ### 3.4 渲染要点
 
@@ -118,12 +119,13 @@
 - `.cargo/config.toml` 将 `GPUI_SHADERS_DIR` 指向 `third_party/gpui-shaders`（来自 GPUI 0.3 的预编译 HLSL 字节码，Apache-2.0）；Windows 下由 GPUI 的 Direct3D 11 渲染器加载。
 - `crates/rt-app/build.rs` 使用 `winresource` 嵌入 `assets/images/logo.ico` 与版本资源；不添加第二个 manifest（GPUI 平台层已内嵌 DPI/权限 manifest）。
 - 依赖：`gpui 0.3.0`、`gpui_platform 0.3.0`、`rfd 0.17`、`image 0.25`（png/jpeg）、`serde`/`serde_json`、`unicode-segmentation`、`dirs 6`；开发依赖 `tempfile 3`；Windows 构建依赖 `winresource 0.1`。没有网络运行时依赖（除用户主动 clone/fetch/push 的远程仓库）。
+- **安装器路径自动检测**（`rt-setup`）：`options::choose_install_dir(explicit, detected)` 实现优先级「显式 `--dir` → 自动检测已有安装 → `%LOCALAPPDATA%\Programs\RuTree`」；`integration::detected_install()` 依次读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\RuTree\InstallLocation` 与 `HKCU\Software\RuTree\InstallDir`，经 `options::normalize` 规范化后仅当目录存在且包含 `RuTree.exe` 或 `install.json` 才采信；`engine::directory` 对非卸载且未指定 `--dir` 的安装（GUI 向导与 `--silent` 均适用）返回检测结果，卸载逻辑保持「当前 exe 所在目录 → 注册表 → 默认目录」。GUI 向导在 `WizardApp::new` 记录检测结果，仅当输入目录仍等于检测目录时显示蓝色提示「检测到已安装的 RuTree，将覆盖更新到此目录（书签、配置和用户数据保留）」，用户改选其他目录后提示自动消失。
 - 字体：`assets/fonts/JetBrainsMono.ttf` 在启动时通过 `cx.text_system().add_fonts` 注册；UI 字体使用系统 `Microsoft YaHei UI`，等宽字体回退 `Consolas`。
 
 ## 5. 测试策略
 
-- **rt-core**：27 个测试（4 个 diff 解析单元测试 + `tests/core.rs` 6 个 + `tests/extended.rs` 17 个）均在 `tempfile::tempdir()` 中运行真实 `git`：覆盖空仓库、根/合并/重命名/中文路径/二进制/冲突 diff、暂存与取消暂存、提交/amend、丢弃/未跟踪删除、合并冲突与中止、变基/拣选（含 `--continue`/`--abort`）、fetch/pull/push（本地 bare 远程、非快进拒绝、拉取冲突）、标签/储藏/远程（含不同 push URL 同步）、clone/init、配置损坏恢复与缺字段兼容、书签去重、demo 契约、参数注入拒绝、字面量 pathspec（`[id]`/`[ab]` 文件名）、单文件取消暂存重命名、搜索图复用、新仓库身份配置；不访问网络、不依赖全局 git 配置。
-- **rt-app**：38 个纯逻辑单元测试（不创建窗口）覆盖 CLI、页面枚举、名称校验、路径/URL 克隆建议、过滤索引、提交图几何与 `parent_lanes`、文件状态分组/搜索/排序、标签栏溢出折叠、历史默认分支、Diff 预处理、配置往返、输入法 UTF-8 边界等。
+- **rt-core**：33 个测试（4 个 diff 解析单元测试 + 6 个 SSH 单元测试 + `tests/core.rs` 6 个 + `tests/extended.rs` 17 个）均在 `tempfile::tempdir()` 中运行真实 `git`：覆盖空仓库、根/合并/重命名/中文路径/二进制/冲突 diff、暂存与取消暂存、提交/amend、丢弃/未跟踪删除、合并冲突与中止、变基/拣选（含 `--continue`/`--abort`）、fetch/pull/push（本地 bare 远程、非快进拒绝、拉取冲突）、标签/储藏/远程（含不同 push URL 同步）、clone/init、配置损坏恢复与缺字段兼容、书签去重、demo 契约、参数注入拒绝、字面量 pathspec（`[id]`/`[ab]` 文件名）、单文件取消暂存重命名、搜索图复用、新仓库身份配置，以及 SSH 命令构造/转义/`~` 展开/错误、`system` 主题与旧配置兼容；不访问网络、不依赖全局 git 配置。
+- **rt-app**：38 个纯逻辑单元测试（不创建窗口）覆盖 CLI、页面枚举、名称校验、路径/URL 克隆建议、过滤索引、提交图几何与 `parent_lanes`、文件状态分组/搜索/排序、标签栏溢出折叠、历史默认分支、「跟随系统」解析与预览、Diff 预处理、配置往返、输入法 UTF-8 边界等。
 - **真实窗口**：`crates/rt-app/tools/check-window.ps1` 在隔离 `TEMP`/`APPDATA`/Git 配置下启动 `rutree.exe --demo --demo-view PAGE`，通过 `PrintWindow` 抓取客户端像素并核对非空、窗口标题、进程响应、退出码与 stderr；支持 `click/right/drag/key/text/frame/wait` 步骤用于真实鼠标键盘交互验证与截图生成。
 
 ## 6. 安装器与卸载器（rt-setup）
@@ -133,6 +135,6 @@
 - **负载安全**：文件头魔数 `RUTREEPAY1`；编码与解码端都校验路径（禁止 `..`、绝对路径、盘符、保留设备名、重复大小写、文件/目录重名、`install.json`/`uninstall.exe` 作为负载名）、解压长度与条目上限（100000 项 / 1 GB）；写入前逐级拒绝重解析点（junction/symlink），使用同目录临时文件 + 重试式原子替换。
 - **安装流程（`engine.rs`）**：校验安装目录（拒绝系统/用户根目录、Java 客户端目录与重解析点；`normalize()` 支持 `%VAR%` 展开并规范化盘符与分隔符）→ 解压负载 → 写入 `uninstall.exe` 与 `install.json`（产品、版本、时间、文件清单）→ 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\RuTree`（11 个值：DisplayName/Version/Publisher/DisplayIcon/InstallLocation/UninstallString/QuietUninstallString/InstallDate/EstimatedSize/NoModify/NoRepair）与 `HKCU\Software\RuTree\InstallDir` → 通过内嵌 PowerShell 脚本创建桌面/开始菜单快捷方式（路径经环境变量传入，不拼接脚本代码）。
 - **卸载流程**：优先使用当前 `uninstall.exe` 所在目录；校验 `install.json` 与内嵌负载清单完全一致（篡改清单即拒绝删除，防止任意路径删除）；先删除主程序以确认未在运行，再删除清单内文件、清理空子目录；默认保留 `%APPDATA%\RuTree` 与用户自行添加的文件，`--purge-data`（或 GUI 勾选）才清理数据目录（支持 `RUTREE_DATA_DIR` 覆盖，并拒绝与程序/项目目录冲突或结构不明的目录）；移除快捷方式、注册表项与 `install.json`；若卸载器自身正在运行则启动延迟清理 PowerShell（等待 PID 退出后删除 `uninstall.exe` 与空目录）。
-- **界面（`gui.rs`）**：610×440 逻辑像素固定大小向导（原生标题栏），步骤为选项 → 进度 → 完成/失败；支持路径输入/文件夹选择（`rfd` 异步对话框）、Tab 焦点循环、Enter 提交、Esc 取消，安装/卸载在工作线程执行并通过 `mpsc` 通道合并进度更新（33ms 节流），完成后可勾选运行 RuTree（只消费一次）；错误与警告内联显示。
+- **界面（`gui.rs`）**：610×440 逻辑像素固定大小向导（原生标题栏），步骤为选项 → 进度 → 完成/失败；支持路径输入/文件夹选择（`rfd` 异步对话框）、Tab 焦点循环、Enter 提交、Esc 取消，安装/卸载在工作线程执行并通过 `mpsc` 通道合并进度更新（33ms 节流），完成后可勾选运行 RuTree（只消费一次）；错误与警告内联显示。重新运行时若 `integration::detected_install()` 检测到仍有效的已有安装，向导预填该目录并在路径下方显示覆盖更新提示。
 - **命令行**：`--silent`、`--dir`、`--no-desktop`、`--no-start-menu`、`--run/--no-run`、`--uninstall`、`--purge-data`、`--help`、`--version`；GUI 子系统通过 `AttachConsole` 在重定向/终端场景输出文本。
 - **资源与测试**：`scripts/windows_resource.rs` 为安装器嵌入与客户端相同的 `assets/images/logo.ico`、ProductName `RuTree`、FileDescription `RuTree 安装程序`、版本 `0.1.0`。`rt-setup` 含 20 个单元测试（参数/路径/负载/清单/注册表/快捷方式脚本注入/向导关闭逻辑），并由 `scripts/test_installer.ps1` 在隔离临时目录执行真实静默安装/启动/卸载/重装/篡改清单/清理测试。

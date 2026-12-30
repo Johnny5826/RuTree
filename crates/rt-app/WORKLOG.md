@@ -120,3 +120,12 @@
 
 - 按用户截图反馈，移除工具栏最左侧的「仓库名 + 分支」信息块及其后的分隔线，「提交」按钮直接位于工具栏最左端（保留 12px 内边距）；当前仓库名与分支仍显示在侧栏书签、状态栏与窗口/历史上下文中。无仓库时的工具栏布局保持一致。
 - 更新 ARCHITECTURE、README 与全部界面截图；release 重新构建并重拍 15 张文档截图。
+
+## 跟随系统主题与 SSH 设置页（2026-12-30 晚八）
+
+- 主题：`theme.rs` 增加 `Palette::resolve_dark_with(kind, system_dark)`、`resolve_dark`、`is_dark`，Windows 下通过 `advapi32!RegGetValueW` 只读查询 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`（0=深色，失败回退浅色）；`preview(System)` 按当前系统方向返回预览；`AppView::new` 启动 0.9s 轮询任务，仅在主题为跟随系统时检查变化并 `cx.notify()`；视图菜单与设置外观新增「跟随系统」第三张卡片。`tests.rs` 增加 System 解析/预览/忽略显式主题等断言。
+- SSH 设置：设置对话框导航改为 常规 / 外观 / Git / SSH / 关于；SSH 页参考 SourceTree，支持 OpenSSH（默认）与 PuTTY/Plink；OpenSSH：可执行文件（自动检测/浏览）、私钥（`-i`）、配置文件（`-F`）、SSH Agent 复选、首次连接自动接受主机密钥复选；Plink：`plink.exe` 与 `.ppk`；「测试 SSH」后台调用 `SshConfig::test` 显示版本/路径或错误；提示 `GIT_SSH_COMMAND` 非交互模式。
+- `model.rs`：`Form` 新增 `ssh: SshConfig` 草稿、`AppModel` 新增 `ssh_error`；`app.rs` 输入槽扩展为 9 个（`Form(0..=8)`，共 20 个 TextInput）；`forms.rs`：`ssh_draft`、`browse_file`、`test_ssh`；`form_fields` 按当前客户端过滤 SSH 字段；`test_git` 后台同时执行 `ssh.test`，保存时 SSH 无效则切到 SSH 页报错不关闭，成功后写入 `config.ssh` 并应用到新 `Git` 句柄；`repository.rs::startup` 对新句柄 `apply_ssh`，失败只记录 `ssh_error` 不阻塞启动。SSH 设置页内容区可滚动并避免标题在窄高度下压缩。
+- 界面验证（真实鼠标 `SetCursorPos`/`mouse_event`，DPI-aware 物理坐标，隔离演示数据目录）：设置 → 外观显示浅色/深色/跟随系统三卡片；选择跟随系统并保存后 `config.json` 写入 `"theme": "system"` 且界面按系统浅色显示、其余设置正常保存；设置 → SSH 点击「测试 SSH」显示 `SSH 就绪 · OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2 — C:\Windows\System32\OpenSSH\ssh.exe`；切换到 PuTTY/Plink 后字段与说明正确切换。未修改用户系统主题设置，系统深色分支由 `resolve_dark_with(System, true)` 单元测试覆盖。
+- 文档与截图：重拍 `docs/screenshots/settings.png`，新增 `settings-appearance.png`、`settings-ssh.png`；更新 README、ARCHITECTURE、PRODUCT_SPEC、CORE_API。
+- 验证：`cargo test --workspace --offline --locked` 96 通过（rt-core 33、rt-app 38、rt-setup 20、rt-ui-kit 5），clippy `-D warnings`、fmt 通过；release 版 `dist\RuTree\RuTree.exe` 26.5 MB，SHA256 `4181875C1FC663D7DFA2930D68A274B02A6BB6E4D9848BF82E1AC154E9655883`。

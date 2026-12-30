@@ -7,7 +7,7 @@ use crate::{
     repository::{detect, Open},
 };
 use gpui::{Context, Window};
-use rt_core::{RepoSnapshot, ResetMode, TabKind};
+use rt_core::{RepoSnapshot, ResetMode, SshClientKind, SshConfig, TabKind};
 use std::path::PathBuf;
 
 pub fn targets(repo: &RepoSnapshot) -> Vec<(String, String)> {
@@ -44,22 +44,44 @@ pub fn form_slots(kind: Dialog, section: usize) -> &'static [usize] {
         Tag => &[0, 1, 2],
         Settings if section == 0 => &[0],
         Settings if section == 2 => &[1, 2, 3],
+        Settings if section == 3 => &[4, 5, 6, 7, 8],
         _ => &[],
     }
 }
 impl AppView {
     pub fn form_fields(&self) -> Vec<Field> {
-        self.m
-            .form
-            .kind
-            .map(|k| {
-                form_slots(k, self.m.form.section)
-                    .iter()
-                    .copied()
-                    .map(Field::Form)
-                    .collect()
+        let Some(kind) = self.m.form.kind else {
+            return Vec::new();
+        };
+        let section = self.m.form.section;
+        let slots = form_slots(kind, section);
+        let open = self.m.form.ssh.client == SshClientKind::OpenSsh;
+        slots
+            .iter()
+            .copied()
+            .filter(|i| {
+                if kind == Dialog::Settings && section == 3 {
+                    if open {
+                        *i <= 6
+                    } else {
+                        *i >= 7
+                    }
+                } else {
+                    true
+                }
             })
-            .unwrap_or_default()
+            .map(Field::Form)
+            .collect()
+    }
+    pub fn ssh_draft(&self, cx: &gpui::App) -> SshConfig {
+        let mut ssh = self.m.form.ssh.clone();
+        let read = |i: usize| optional(&self.value(Field::Form(i), cx)).map(PathBuf::from);
+        ssh.openssh_path = read(4);
+        ssh.private_key = read(5);
+        ssh.config_file = read(6);
+        ssh.plink_path = read(7);
+        ssh.ppk_key = read(8);
+        ssh
     }
     pub fn cycle_form(
         &self,
@@ -92,10 +114,11 @@ impl AppView {
         let mut form = Form {
             kind: Some(kind),
             prefs: self.m.config.ui.clone(),
+            ssh: self.m.config.ssh.clone(),
             ..Default::default()
         };
-        let mut values: [String; 4] = Default::default();
-        let mut hints = [""; 4];
+        let mut values: [String; 9] = Default::default();
+        let mut hints = [""; 9];
         let repo = self.m.repo.as_ref();
         let head = if matches!(self.m.tab(), TabKind::History | TabKind::Search) {
             self.m.commit().map(|c| c.short_id.clone())
@@ -164,11 +187,26 @@ impl AppView {
                 values[1] = cfg.git_path.clone().unwrap_or_default();
                 values[2] = cfg.user_name.clone().unwrap_or_default();
                 values[3] = cfg.user_email.clone().unwrap_or_default();
+                let path = |p: &Option<PathBuf>| {
+                    p.as_ref()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                };
+                values[4] = path(&cfg.ssh.openssh_path);
+                values[5] = path(&cfg.ssh.private_key);
+                values[6] = path(&cfg.ssh.config_file);
+                values[7] = path(&cfg.ssh.plink_path);
+                values[8] = path(&cfg.ssh.ppk_key);
                 hints = [
                     "留空使用用户主目录",
                     "留空自动检测 Git",
                     "用户名称",
                     "电子邮箱",
+                    "留空自动检测 ssh.exe",
+                    "可选：~/.ssh/id_ed25519 等私钥",
+                    "可选：自定义 ssh_config（默认 ~/.ssh/config）",
+                    "留空自动检测 plink.exe",
+                    "可选：PuTTY 私钥 .ppk",
                 ]
             }
             AddRemote | EditRemote => {
@@ -207,7 +245,7 @@ impl AppView {
             dialog = dialog.set_directory(&path)
         }
         let result = if exe {
-            dialog.add_filter("Git", &["exe"]).pick_file()
+            dialog.add_filter("可执行文件", &["exe"]).pick_file()
         } else {
             dialog.pick_folder()
         };
@@ -221,19 +259,84 @@ impl AppView {
         self.next_focus = Some(Some(Field::Form(index)));
         cx.notify()
     }
+    pub fn browse_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.m.busy.is_some() {
+            return;
+        }
+        let path = PathBuf::from(self.value(Field::Form(index), cx));
+        let mut dialog = rfd::FileDialog::new();
+        if path.is_file() {
+            if let Some(parent) = path.parent() {
+                dialog = dialog.set_directory(parent);
+            }
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.set(Field::Form(index), path.to_string_lossy(), cx);
+            self.m.form.error.clear();
+        }
+        self.next_focus = Some(Some(Field::Form(index)));
+        cx.notify()
+    }
+    pub fn test_ssh(&mut self, cx: &mut Context<Self>) {
+        if self.m.busy.is_some() {
+            return;
+        }
+        let ssh = self.ssh_draft(cx);
+        let git_program = self.m.git.program().to_path_buf();
+        self.m.form.error.clear();
+        self.m.form.info.clear();
+        self.m.busy = Some("正在测试 SSH…");
+        self.next_focus = Some(None);
+        self.background(
+            cx,
+            move || ssh.test(Some(&git_program)),
+            move |v, res, _cx| {
+                v.m.busy = None;
+                if v.m.form.kind != Some(Dialog::Settings) {
+                    return;
+                }
+                match res {
+                    Ok(info) => {
+                        v.m.form.error.clear();
+                        v.m.form.info = format!("SSH 就绪  ·  {info}")
+                    }
+                    Err(e) => {
+                        v.m.form.info.clear();
+                        v.m.form.error = short_error(&format!("SSH 检测失败，{e}"));
+                    }
+                }
+            },
+        )
+    }
     pub fn test_git(&mut self, save: bool, cx: &mut Context<Self>) {
         let git_path = optional(&self.value(Field::Form(1), cx));
         let clone_dir = optional(&self.value(Field::Form(0), cx)).map(PathBuf::from);
         let name = optional(&self.value(Field::Form(2), cx));
         let email = optional(&self.value(Field::Form(3), cx));
+        let ssh = self.ssh_draft(cx);
         self.m.form.error.clear();
         self.m.form.info.clear();
-        self.m.busy = Some("正在测试 Git…");
+        self.m.busy = Some(if save {
+            "正在保存设置…"
+        } else {
+            "正在测试 Git…"
+        });
         self.next_focus = Some(None);
         self.background(
             cx,
-            move || detect(git_path.clone()).map(|result| (result, git_path)),
-            move |v, res, cx| {
+            move || {
+                let outcome = detect(git_path.clone()).map(|(mut git, version)| {
+                    // Validate the SSH draft and prepare the Git handle with the
+                    // new GIT_SSH_COMMAND; only commit it if the test succeeds.
+                    let ssh_check = ssh.test(Some(git.program()));
+                    if ssh_check.is_ok() {
+                        let _ = git.apply_ssh(&ssh);
+                    }
+                    (git, version, ssh_check)
+                });
+                (outcome, git_path, ssh)
+            },
+            move |v, (res, git_path, ssh), cx| {
                 // Always clear the busy flag, even if the settings dialog was
                 // closed or replaced while the Git check was in flight.
                 v.m.busy = None;
@@ -246,7 +349,13 @@ impl AppView {
                         v.m.form.section = 2;
                         v.next_focus = Some(Some(Field::Form(1)))
                     }
-                    Ok(((git, version), git_path)) if save => {
+                    Ok((git, version, ssh_check)) if save => {
+                        if let Err(e) = ssh_check {
+                            v.m.form.error = short_error(&format!("SSH 配置无效，{e}"));
+                            v.m.form.section = 3;
+                            v.next_focus = Some(v.form_fields().first().copied());
+                            return;
+                        }
                         let c = &mut v.m.config;
                         let p = &v.m.form.prefs;
                         c.ui.theme = p.theme;
@@ -258,16 +367,25 @@ impl AppView {
                         c.git_path = git_path;
                         c.user_name = name;
                         c.user_email = email;
+                        c.ssh = ssh;
                         v.m.git = git;
                         v.m.version = version;
                         v.m.scope = p.log_scope;
+                        v.m.ssh_error.clear();
                         v.close_form();
                         v.changed(cx);
                         v.toast("设置已保存", false, cx);
                         v.refresh(false, cx)
                     }
-                    Ok(((git, version), _)) => {
-                        v.m.form.info = format!("Git {version}  ·  {}", git.program().display())
+                    Ok((git, version, ssh_check)) => {
+                        let ssh_text = match ssh_check {
+                            Ok(_) => "SSH 就绪".to_owned(),
+                            Err(e) => format!("SSH 未就绪：{e}"),
+                        };
+                        v.m.form.info = format!(
+                            "Git {version}  ·  {}  ·  {ssh_text}",
+                            git.program().display()
+                        )
                     }
                 }
             },

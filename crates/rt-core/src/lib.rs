@@ -4,6 +4,7 @@ mod demo;
 mod diff;
 mod model;
 mod process;
+mod ssh;
 pub use config::*;
 pub use diff::parse_unified_diff;
 pub use model::*;
@@ -11,6 +12,7 @@ use process::{
     canonical_path, clean_error, norm_path, parse_i64, parse_status_letter, path_arg, reject_arg,
 };
 pub use process::{Git, GitError, GitResult};
+pub use ssh::*;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
