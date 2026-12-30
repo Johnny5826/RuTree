@@ -69,11 +69,13 @@ fn initial_bounds(p: &UiPrefs, cx: &App) -> WindowBounds {
 }
 fn fonts(cx: &mut App) {
     let mut dirs = Vec::new();
-    if let Some(dir) = std::env::current_exe()
+    if let Some(exe_dir) = std::env::current_exe()
         .ok()
-        .and_then(|e| e.parent().map(|p| p.join("assets/fonts")))
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
     {
-        dirs.push(dir)
+        dirs.push(exe_dir.join("assets/fonts"));
+        // macOS .app bundle: Contents/MacOS/RuTree + Contents/Resources/assets/fonts
+        dirs.push(exe_dir.join("../Resources/assets/fonts"));
     }
     dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts"));
     for dir in dirs {
@@ -149,16 +151,23 @@ fn main() {
             }
         })
         .detach();
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut titlebar = TitlebarOptions {
+            title: Some("RuTree".into()),
+            // Hide the native caption: the app draws its own single title/menu
+            // bar (Windows caption buttons on the right; macOS traffic lights
+            // overlaid on the left of the same 32px bar).
+            appears_transparent: true,
+            ..Default::default()
+        };
+        #[cfg(target_os = "macos")]
+        {
+            titlebar.traffic_light_position = Some(point(px(12.), px(8.)));
+        }
         let options = WindowOptions {
             window_bounds: Some(initial_bounds(&model.config.ui, cx)),
             window_min_size: Some(size(px(1100.), px(680.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("RuTree".into()),
-                // Hide the native Windows caption: the app draws its own single
-                // title/menu bar with minimize/maximize/close on the right.
-                appears_transparent: true,
-                ..Default::default()
-            }),
+            titlebar: Some(titlebar),
             ..Default::default()
         };
         let window = cx.open_window(options, move |w, cx| {

@@ -3,6 +3,9 @@ use gpui::{rgb, rgba, Rgba};
 use rt_core::{FileStatus, RefKind, ThemeKind};
 use std::cell::Cell;
 
+#[cfg(target_os = "macos")]
+pub const UI_FONT: &str = "PingFang SC";
+#[cfg(not(target_os = "macos"))]
 pub const UI_FONT: &str = "Microsoft YaHei UI";
 thread_local! {
     static DARK: Cell<bool> = const { Cell::new(false) };
@@ -11,6 +14,8 @@ thread_local! {
 pub fn mono() -> &'static str {
     if HAS_MONO.get() {
         "JetBrains Mono"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
     } else {
         "Consolas"
     }
@@ -60,7 +65,35 @@ fn system_prefers_dark() -> bool {
     };
     rc == ERROR_SUCCESS && data == 0
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn system_prefers_dark() -> bool {
+    use std::cell::RefCell;
+    use std::time::{Duration, Instant};
+    thread_local! {
+        static CACHE: RefCell<Option<(Instant, bool)>> = const { RefCell::new(None) };
+    }
+    CACHE.with(|cache| {
+        if let Some((at, dark)) = *cache.borrow() {
+            if at.elapsed() < Duration::from_millis(400) {
+                return dark;
+            }
+        }
+        let dark = std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map(|o| {
+                o.status.success()
+                    && String::from_utf8_lossy(&o.stdout)
+                        .trim()
+                        .eq_ignore_ascii_case("Dark")
+            })
+            .unwrap_or(false);
+        *cache.borrow_mut() = Some((Instant::now(), dark));
+        dark
+    })
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_prefers_dark() -> bool {
     false
 }

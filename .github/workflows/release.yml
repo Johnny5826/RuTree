@@ -1,0 +1,159 @@
+name: Release installers
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION: '0.1.0'
+
+jobs:
+  windows:
+    name: Windows ${{ matrix.arch }} installer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: x86
+            runner: windows-latest
+            target: i686-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build client and installer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/build_release.ps1 -SkipTests -Triple '${{ matrix.target }}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/build_installer.ps1 -SkipClientBuild -Triple '${{ matrix.target }}' -OutputName "RuTree-Setup-$env:VERSION-windows-${{ matrix.arch }}.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/RuTree-Setup-*-windows-${{ matrix.arch }}.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.arch }} installer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - arch: x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build macOS app and DMG
+        run: bash scripts/build_macos.sh "${{ matrix.target }}" "${{ matrix.arch }}"
+
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/macos/RuTree-*-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Prepare checksums and release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          ls -lh
+          test -f "RuTree-Setup-${VERSION}-windows-x64.exe"
+          test -f "RuTree-Setup-${VERSION}-windows-x86.exe"
+          test -f "RuTree-Setup-${VERSION}-windows-arm64.exe"
+          test -f "RuTree-${VERSION}-macos-x64.dmg"
+          test -f "RuTree-${VERSION}-macos-arm64.dmg"
+          sha256sum ./* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cat > ../RELEASE_NOTES.md <<EOF
+          # RuTree ${VERSION} 安装包
+
+          ## 下载
+
+          | 平台 | 架构 | 安装包 |
+          | --- | --- | --- |
+          | Windows | x64（64 位 Intel/AMD） | \`RuTree-Setup-${VERSION}-windows-x64.exe\` |
+          | Windows | x86（32 位） | \`RuTree-Setup-${VERSION}-windows-x86.exe\` |
+          | Windows | arm64（ARM64） | \`RuTree-Setup-${VERSION}-windows-arm64.exe\` |
+          | macOS | x64（Intel，即 x86 环境） | \`RuTree-${VERSION}-macos-x64.dmg\` |
+          | macOS | arm64（Apple Silicon） | \`RuTree-${VERSION}-macos-arm64.dmg\` |
+
+          ## 说明
+
+          - Windows 安装包为 RuTree 安装向导（当前用户安装，保留书签与配置，可静默安装与卸载）。
+          - macOS 安装包为 DMG 磁盘映像：打开后将 RuTree.app 拖入 Applications。
+          - **macOS 32 位 x86（i386）不受支持**：现代 macOS 已移除 32 位应用运行环境，Rust 也不再提供 32 位 Apple 目标；Intel Mac 请使用 \`macos-x64\`（x86_64）包。
+          - 所有安装包均为未签名的社区构建：Windows SmartScreen 可能提示未知发布者（选择「更多信息 → 仍要运行」）；macOS 首次打开如被 Gatekeeper 阻止，请右键 RuTree.app 选择「打开」，或执行 \`xattr -dr com.apple.quarantine /Applications/RuTree.app\`。
+          - 请使用 \`SHA256SUMS.txt\` 校验下载文件。
+
+          ## 校验和
+
+          \`\`\`
+          $(cat SHA256SUMS.txt)
+          \`\`\`
+          EOF
+          cat ../RELEASE_NOTES.md
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG}" ] || [ "${TAG}" = "main" ]; then TAG="v${VERSION}"; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "RuTree ${VERSION}" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "RuTree ${VERSION}" \
+              --notes-file RELEASE_NOTES.md \
+              --latest
+          fi
+          gh release view "$TAG" --json url,assets --jq '{url: .url, assets: [.assets[].name]}'

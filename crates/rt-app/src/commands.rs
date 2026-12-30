@@ -12,7 +12,13 @@ pub fn launch(path: &Path, terminal: bool) -> std::io::Result<()> {
             p.arg("/D").creation_flags(0x00000010);
             p
         };
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        let mut cmd = {
+            let mut p = Process::new("open");
+            p.args(["-a", "Terminal"]).arg(path);
+            p
+        };
+        #[cfg(all(not(windows), not(target_os = "macos")))]
         let mut cmd = Process::new("x-terminal-emulator");
         cmd.current_dir(path);
         cmd

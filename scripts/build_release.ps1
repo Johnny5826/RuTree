@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipTests,
-    [string]$TargetDir = ''
+    [string]$TargetDir = '',
+    [string]$Triple = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -26,10 +27,16 @@ if (-not $SkipTests) {
 }
 
 Write-Host '== cargo build -p rt-app --release'
-cargo build -p rt-app --release --offline
+$targetArgs = @()
+if ($Triple) { $targetArgs = @('--target', $Triple) }
+& cargo build -p rt-app --release --locked @targetArgs
 if ($LASTEXITCODE -ne 0) { throw 'release build failed' }
 
-$built = Join-Path $TargetDir 'release\rutree.exe'
+$built = if ($Triple) {
+    Join-Path $TargetDir "$Triple\release\rutree.exe"
+} else {
+    Join-Path $TargetDir 'release\rutree.exe'
+}
 if (-not (Test-Path -LiteralPath $built)) { throw "missing release binary: $built" }
 $dist = Join-Path $root 'dist\RuTree'
 if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }

@@ -1,6 +1,8 @@
+#[cfg(not(target_os = "macos"))]
+use crate::icons::{icon, Icon};
 use crate::{
     app::AppView,
-    icons::{icon, logo, Icon},
+    icons::logo,
     model::{Command, Dialog, Menu, TABS},
     theme::Palette as P,
     widgets::*,
@@ -13,7 +15,28 @@ type Entry = (&'static str, &'static str, Command);
 const RULE: Entry = ("", "", Command::Close);
 impl AppView {
     pub fn menubar(&self, w: &Window, cx: &Context<Self>) -> Div {
-        let maximized = matches!(w.window_bounds(), WindowBounds::Maximized(_));
+        // macOS keeps the native traffic lights on the left of the same 32px
+        // bar, so reserve room for them and leave window buttons to AppKit.
+        let brand_width = if cfg!(target_os = "macos") { 166. } else { 92. };
+        let mut brand = row()
+            .h_full()
+            .w(px(brand_width))
+            .gap(px(6.))
+            .flex_none()
+            .child(logo(18.))
+            .child(bold("RuTree"));
+        #[cfg(not(target_os = "macos"))]
+        {
+            brand = brand
+                .pl(px(10.))
+                .window_control_area(WindowControlArea::Drag);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            brand = brand
+                .pl(px(76.))
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move());
+        }
         let mut bar = row()
             .flex_none()
             .h(px(32.))
@@ -22,19 +45,10 @@ impl AppView {
             .bg(P::window())
             .border_b_1()
             .border_color(P::border())
-            .child(
-                row()
-                    .h_full()
-                    .w(px(92.))
-                    .pl(px(10.))
-                    .gap(px(6.))
-                    .flex_none()
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(logo(18.))
-                    .child(bold("RuTree")),
-            );
+            .child(brand);
         for (i, title) in TITLES.iter().copied().enumerate() {
             let active = self.m.menu.is_some_and(|m| m.0 == Menu::Main(i));
+            let menu_x = brand_width + 51. * i as f32;
             bar = bar.child(action(
                 ("menu", i),
                 row()
@@ -49,57 +63,65 @@ impl AppView {
                 cx,
                 move |v, w, cx| {
                     w.focus(&v.focus, cx);
-                    v.m.menu = (!active).then_some((Menu::Main(i), 92. + 51. * i as f32, 31.))
+                    v.m.menu = (!active).then_some((Menu::Main(i), menu_x, 31.))
                 },
             ))
         }
-        // Empty title bar area: OS caption drag (moving + double-click maximize/restore).
-        bar = bar.child(
-            div()
-                .flex_1()
-                .h_full()
-                .min_w(px(40.))
-                .window_control_area(WindowControlArea::Drag),
-        );
-        // Caption buttons: GPUI's WindowControlArea hitboxes let Windows handle
-        // minimize, maximize/restore and close (including the close guard) natively.
-        let controls = [
-            (WindowControlArea::Min, Icon::Minimize, "win-min-btn", false),
-            (
-                WindowControlArea::Max,
-                if maximized {
-                    Icon::Restore
+        // Empty title bar area: drag the window.
+        let mut drag = div().flex_1().h_full().min_w(px(40.));
+        #[cfg(not(target_os = "macos"))]
+        {
+            drag = drag.window_control_area(WindowControlArea::Drag);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            drag = drag.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move());
+        }
+        bar = bar.child(drag);
+        // Windows caption buttons: GPUI's WindowControlArea hitboxes let
+        // Windows handle minimize, maximize/restore and close (including the
+        // close guard) natively. macOS uses the native traffic lights instead.
+        #[cfg(not(target_os = "macos"))]
+        {
+            let maximized = matches!(w.window_bounds(), WindowBounds::Maximized(_));
+            let controls = [
+                (WindowControlArea::Min, Icon::Minimize, "win-min-btn", false),
+                (
+                    WindowControlArea::Max,
+                    if maximized {
+                        Icon::Restore
+                    } else {
+                        Icon::Maximize
+                    },
+                    "win-max-btn",
+                    false,
+                ),
+                (WindowControlArea::Close, Icon::Close, "win-close-btn", true),
+            ];
+            for (i, (area, glyph, group, close)) in controls.into_iter().enumerate() {
+                let mut button = div()
+                    .id(("winctl", i))
+                    .group(group)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h_full()
+                    .w(px(46.))
+                    .window_control_area(area);
+                button = if close {
+                    button.hover(|s| s.bg(rgb(0xe81123))).child(
+                        icon(glyph, 13., P::secondary())
+                            .group_hover(group, |s| s.text_color(P::white())),
+                    )
                 } else {
-                    Icon::Maximize
-                },
-                "win-max-btn",
-                false,
-            ),
-            (WindowControlArea::Close, Icon::Close, "win-close-btn", true),
-        ];
-        for (i, (area, glyph, group, close)) in controls.into_iter().enumerate() {
-            let mut button = div()
-                .id(("winctl", i))
-                .group(group)
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h_full()
-                .w(px(46.))
-                .window_control_area(area);
-            button = if close {
-                button.hover(|s| s.bg(rgb(0xe81123))).child(
-                    icon(glyph, 13., P::secondary())
-                        .group_hover(group, |s| s.text_color(P::white())),
-                )
-            } else {
-                button.hover(|s| s.bg(P::selection())).child(
-                    icon(glyph, 13., P::secondary())
-                        .group_hover(group, |s| s.text_color(P::text())),
-                )
-            };
-            bar = bar.child(button)
+                    button.hover(|s| s.bg(P::selection())).child(
+                        icon(glyph, 13., P::secondary())
+                            .group_hover(group, |s| s.text_color(P::text())),
+                    )
+                };
+                bar = bar.child(button)
+            }
         }
         bar
     }

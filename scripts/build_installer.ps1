@@ -3,7 +3,9 @@
 [CmdletBinding()]
 param(
     [switch]$SkipClientBuild,
-    [string]$TargetDir = ''
+    [string]$TargetDir = '',
+    [string]$Triple = '',
+    [string]$OutputName = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'The Windows installer must be built on Windows.' }
@@ -31,12 +33,15 @@ try {
     if (-not (Test-Path -LiteralPath 'assets\images\logo.ico' -PathType Leaf)) {
         & (Join-Path $PSScriptRoot 'make_icon.ps1')
     }
+    $cargoTargetArgs = @()
+    if ($Triple) { $cargoTargetArgs = @('--target', $Triple) }
+    $releaseDir = if ($Triple) { Join-Path $Triple 'release' } else { 'release' }
     if (-not $SkipClientBuild) {
-        & cargo build --release -p rt-app --locked
+        & cargo build --release -p rt-app --locked @cargoTargetArgs
         if ($LASTEXITCODE -ne 0) { throw "rt-app release build failed ($LASTEXITCODE)" }
     }
 
-    $client = Get-Item -LiteralPath (Join-Path $target 'release\rutree.exe')
+    $client = Get-Item -LiteralPath (Join-Path (Join-Path $target $releaseDir) 'rutree.exe')
     if ($client.VersionInfo.ProductName -cne 'RuTree') {
         throw 'Rebuild the RuTree client before building the installer.'
     }
@@ -72,16 +77,23 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'third_party\gpui-shaders\LICENSE-APACHE') -Destination (Join-Path $payload 'licenses\GPUI-APACHE')
     Copy-Item -LiteralPath (Join-Path $root 'crates\rt-app\LICENSE-GPUI-APACHE') -Destination (Join-Path $payload 'licenses\GPUI-EXAMPLE-APACHE')
     $env:RT_SETUP_PAYLOAD_DIR = $payload
-    & cargo build --release -p rt-setup --locked
+    & cargo build --release -p rt-setup --locked @cargoTargetArgs
     if ($LASTEXITCODE -ne 0) { throw "rt-setup build failed ($LASTEXITCODE)" }
 
-    $binary = Get-Item -LiteralPath (Join-Path $target 'release\rt-setup.exe')
-    $version = $binary.VersionInfo.ProductVersion
+    $binary = Get-Item -LiteralPath (Join-Path (Join-Path $target $releaseDir) 'rt-setup.exe')
+    $normalizeVersion = {
+        param([string]$value)
+        if ($value -match '^(\d+\.\d+\.\d+)') { $Matches[1] } else { $value }
+    }
+    $version = & $normalizeVersion $binary.VersionInfo.ProductVersion
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Missing installer version resource.' }
-    if ($binary.VersionInfo.ProductName -cne 'RuTree' -or $version -ne $client.VersionInfo.ProductVersion) {
+    if ($binary.VersionInfo.ProductName -cne 'RuTree' -or
+        $version -ne (& $normalizeVersion $client.VersionInfo.ProductVersion)) {
         throw 'Installer and client product name or version mismatch.'
     }
-    $output = Join-Path $dist "RuTree-Setup-$version.exe"
+    if (-not $OutputName) { $OutputName = "RuTree-Setup-$version.exe" }
+    if ($OutputName -match '[\\/:*?"<>|]') { throw 'Invalid output file name.' }
+    $output = Join-Path $dist $OutputName
     Copy-Item -LiteralPath $binary.FullName -Destination $output -Force
     $count = (Get-ChildItem -LiteralPath $payload -Recurse -File).Count
     Write-Output "Payload $count files, $((Get-ChildItem -LiteralPath $payload -Recurse -File | Measure-Object Length -Sum).Sum) bytes"
