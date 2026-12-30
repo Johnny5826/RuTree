@@ -141,3 +141,12 @@
 - 全量测试：`cargo test --workspace --offline --locked` 100 通过（rt-core 37 = lib 14 + core 6 + extended 17；rt-app 38；rt-setup 20；rt-ui-kit 5），clippy `-D warnings`、fmt 通过（测试期间机器上有其他 RuShell 构建并发导致耗时较长，结果全部通过）。
 - 最终 release 版（`dist\RuTree\RuTree.exe`，27,838,976 字节，SHA256 `6DA4FFDBCD6BA7773AD7927FF495392540D82262EA171960D87B5008ADC20CDD`）打开真实 RuTree 仓库后验证：设置 → SSH 自动回显 `C:\Windows\System32\OpenSSH\ssh.exe` 与 `C:\Users\Admin\.ssh\id_ed25519` + 密钥芯片；点击「测试 SSH」显示 `SSH 认证成功 · github.com：Hi Johnny5826! You've successfully authenticated, but GitHub does not provide shell access. · OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2`。
 - 最新安装器（含更新后的客户端与文档截图）：`dist\RuTree-Setup-0.1.0.exe`，43,195,392 字节，SHA256 `AA6B3A460004E22BF7CC1B45E1557F2B48750D4589D9FB944C2E7E9C899E53C6`。
+
+## 菜单栏精简合并（2026-12-30 晚十）
+
+- 用户反馈菜单栏与下方区域功能重复，要求下方已有的功能不在菜单栏显示、能合并的尽量合并。
+- `menus.rs`：`TITLES` 由 10 项缩减为 3 项「文件 / 视图 / 帮助」；文件菜单仅保留添加仓库/克隆仓库/新建仓库/退出（刷新、设置移至工具栏已有入口，不重复）；视图菜单仅保留显示侧边栏（唯一隐藏入口）、显示提交图（唯一快捷开关）、浅色/深色/跟随系统主题、重置布局（由原窗口菜单合并而来）；帮助菜单保留关于 RuTree 与快捷键一览。移除编辑、仓库、分支、标签、远程、工具、窗口 7 个菜单：复制哈希/复制路径、重置/拣选、分支/标签/远程/储藏操作、终端/资源管理器、刷新/设置、继续/中止、Diff 换行、标签切换、最小化/关闭均已在历史详情、Diff 工具条、工具栏、各标签页工具条、标签栏状态按钮、标签栏本身与窗口按钮中提供。
+- `model.rs` / `commands.rs`：删除不再使用的 `Command::Minimize`（窗口最小化由原生标题栏按钮处理），busy 时 `enabled()` 直接返回 false；其余菜单与右键菜单（`Menu::Commit/Branch/Work/Bookmark/TabList`）保持不变。
+- 新增单元测试 `menus::tests::menubar_is_merged_to_three_menus`（rt-app 测试 39 个通过）；`cargo clippy -p rt-app --all-targets --offline --locked -- -D warnings` 与 `cargo fmt --all` 通过。
+- 用最终 release 版重新拍摄全部 18 张界面截图（1800×1013，包含新 3 项菜单栏与真实 SSH 认证结果）；更新 README、ARCHITECTURE、PRODUCT_SPEC。
+- 最终产物：`dist\RuTree\RuTree.exe` 27,835,392 字节 SHA256 `8A0264AE6BA90550FCBB485A0C79BD0108933C97B755A50F67155583B192CB4B`；安装器 SHA256 见 rt-setup WORKLOG。

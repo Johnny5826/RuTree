@@ -6,11 +6,9 @@ use crate::{
     widgets::*,
 };
 use gpui::{prelude::*, *};
-use rt_core::{FileStatus, RepoState, ThemeKind};
+use rt_core::{FileStatus, ThemeKind};
 
-const TITLES: [&str; 10] = [
-    "文件", "编辑", "视图", "仓库", "分支", "标签", "远程", "工具", "窗口", "帮助",
-];
+const TITLES: [&str; 3] = ["文件", "视图", "帮助"];
 type Entry = (&'static str, &'static str, Command);
 const RULE: Entry = ("", "", Command::Close);
 impl AppView {
@@ -119,9 +117,6 @@ impl AppView {
     }
     fn entries(&self, menu: Menu) -> Vec<Entry> {
         use Command::*;
-        let settings = ("设置…", "Ctrl+,", Show(Dialog::Settings));
-        let about = ("关于 RuTree", "", Show(Dialog::About));
-        let keys = ("快捷键一览", "", Show(Dialog::Shortcuts));
         let new_branch = ("新建分支…", "Ctrl+B", Show(Dialog::Branch));
         let merge = ("合并到当前分支…", "", Show(Dialog::Merge));
         let rename = ("重命名选中分支…", "", Show(Dialog::Rename));
@@ -130,79 +125,33 @@ impl AppView {
         let copy = ("复制当前提交哈希", "", CopyId);
         let path = ("复制选中文件路径", "", CopyPath);
         let reset = ("重置到选中提交…", "", Show(Dialog::Reset));
-        let refresh = ("刷新", "F5", Refresh);
-        let terminal = ("打开终端", "", Terminal);
-        let explorer = ("在资源管理器中显示", "", Explorer);
         match menu {
+            // The main menu only keeps actions without a control in the
+            // toolbar, tabs, detail panes or context menus below. Everything
+            // else (fetch/pull/push, branches, tags, remotes, stashes,
+            // terminal, explorer, refresh, settings, copy, reset, wrap ...)
+            // lives in the surface below, so the menu bar stays at 3 menus.
             Menu::Main(0) => vec![
                 ("添加仓库…", "Ctrl+O", Show(Dialog::Add)),
                 ("克隆仓库…", "Ctrl+Shift+O", Show(Dialog::Clone)),
                 ("新建仓库…", "Ctrl+N", Show(Dialog::Init)),
                 RULE,
-                refresh,
-                settings,
-                RULE,
                 ("退出", "Ctrl+Q", Quit),
             ],
-            Menu::Main(1) => vec![copy, path],
-            Menu::Main(2) => {
-                let mut items = vec![
-                    ("显示侧边栏", "", Sidebar),
-                    ("显示提交图", "", Graph),
-                    ("Diff 自动换行", "", Wrap),
-                    RULE,
-                    ("浅色主题", "", Theme(ThemeKind::Light)),
-                    ("深色主题", "", Theme(ThemeKind::Dark)),
-                    ("跟随系统", "", Theme(ThemeKind::System)),
-                    RULE,
-                ];
-                let keys = [
-                    "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7",
-                ];
-                items.extend(
-                    TABS.into_iter()
-                        .zip(keys)
-                        .map(|((t, name), key)| (name, key, Tab(t))),
-                );
-                items
-            }
-            Menu::Main(3) => vec![
-                refresh,
-                explorer,
-                terminal,
+            Menu::Main(1) => vec![
+                ("显示侧边栏", "", Sidebar),
+                ("显示提交图", "", Graph),
                 RULE,
-                ("储藏更改…", "", Show(Dialog::Stash)),
-                reset,
-                RULE,
-                ("继续当前操作", "", Continue),
-                ("中止合并", "", Abort(RepoState::Merging)),
-                ("中止变基", "", Abort(RepoState::Rebasing)),
-                ("中止拣选", "", Abort(RepoState::CherryPicking)),
-            ],
-            Menu::Main(4) => vec![
-                new_branch,
-                merge,
-                ("变基…", "", Show(Dialog::Rebase)),
-                RULE,
-                del,
-                rename,
-            ],
-            Menu::Main(5) => vec![tag, ("删除选中标签…", "", DeleteTag)],
-            Menu::Main(6) => vec![
-                ("获取…", "", Show(Dialog::Fetch)),
-                ("拉取…", "", Show(Dialog::Pull)),
-                ("推送…", "", Show(Dialog::Push)),
-                RULE,
-                ("添加远程…", "", Show(Dialog::AddRemote)),
-            ],
-            Menu::Main(7) => vec![terminal, explorer, RULE, settings, about, keys],
-            Menu::Main(8) => vec![
-                ("最小化", "", Minimize),
-                ("关闭窗口", "Ctrl+Q", Quit),
+                ("浅色主题", "", Theme(ThemeKind::Light)),
+                ("深色主题", "", Theme(ThemeKind::Dark)),
+                ("跟随系统", "", Theme(ThemeKind::System)),
                 RULE,
                 ("重置布局", "", Layout),
             ],
-            Menu::Main(_) => vec![about, keys],
+            Menu::Main(_) => vec![
+                ("关于 RuTree", "", Show(Dialog::About)),
+                ("快捷键一览", "", Show(Dialog::Shortcuts)),
+            ],
             Menu::TabList => TABS
                 .iter()
                 .map(|(tab, name)| (*name, "", Tab(*tab)))
@@ -319,5 +268,13 @@ impl AppView {
                 }),
             )
             .child(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn menubar_is_merged_to_three_menus() {
+        assert_eq!(super::TITLES, ["文件", "视图", "帮助"]);
     }
 }

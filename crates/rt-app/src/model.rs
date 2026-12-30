@@ -50,7 +50,6 @@ pub enum Command {
     Tab(TabKind),
     Refresh,
     Quit,
-    Minimize,
     Explorer,
     Terminal,
     Sidebar,

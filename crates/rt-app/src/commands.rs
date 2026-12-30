@@ -38,7 +38,7 @@ impl AppView {
         use Command::*;
         let m = &self.m;
         if m.busy.is_some() {
-            return matches!(cmd, Minimize);
+            return false;
         }
         if m.form.kind.is_some() {
             // Merge/Rebase must have an explicitly chosen target: never let an
@@ -62,7 +62,6 @@ impl AppView {
                         | Dialog::Add
                         | Dialog::Clone
                 ) | Quit
-                    | Minimize
                     | Sidebar
                     | Graph
                     | Wrap
@@ -240,7 +239,6 @@ impl AppView {
                     cx.quit()
                 }
             }
-            Minimize => w.minimize_window(),
             Terminal | Explorer | RevealBookmark => {
                 if let Some(path) = bookmark
                     .as_ref()
