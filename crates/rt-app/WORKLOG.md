@@ -108,3 +108,10 @@
 - 修复：`main.rs` 顶部加入 `#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]`，release 构建改为 GUI 子系统（PE Subsystem=2），debug 构建保持 Console 便于开发与测试；为保留终端 CLI 能力，`main()` 在存在命令行参数时先检查 `GetStdHandle(STD_OUTPUT_HANDLE)`，为空则调用 `AttachConsole(ATTACH_PARENT_PROCESS)`（kernel32 原始 FFI，无新依赖），使 `--version`/`--help`/错误信息在终端或重定向管道中仍可输出，而正常无参数启动不附加控制台。
 - 验证：解析 PE 头确认 release `RuTree.exe` 与安装器 Subsystem=2（GUI），debug `rutree.exe` 为 3；release `--version` 输出 `RuTree 0.1.0`（退出码 0），`--help` 正常输出，未知参数输出到 stderr 且退出码 2；release 通过 check-window 正常打开历史页（exit=0、stderr 为空）。
 - 重新构建并暂存 release 与安装包。
+
+## 修复 GUI 版启动后持续闪现黑色命令行框（2026-12-30 晚六）
+
+- 现象：修成 GUI 子系统后，打开应用持续弹出黑色命令行框（刷新/演示仓库构建/选中提交/Diff 时）。
+- 根因：release 版 RuTree.exe 不再拥有控制台，而 `rt-core::process::Git::run_env` 通过 `std::process::Command` 启动的 `git.exe` 是控制台程序；未设置 `CREATE_NO_WINDOW` 时 Windows 会为每个 git 子进程新建控制台窗口（快照刷新会串行调用多个 git 命令）。
+- 修复：`crates/rt-core/src/process.rs::run_env` 在 Windows 上统一设置 `creation_flags(0x08000000 /* CREATE_NO_WINDOW */)` 并将 stdin 重定向到 null；`rt-app` 的终端启动保持 CREATE_NEW_CONSOLE（仅用户点击「终端」时打开）、资源管理器为 GUI 程序、安装器 PowerShell 已使用 CREATE_NO_WINDOW。
+- 验证：用 Win32 EnumWindows 在 release exe 启动并构建演示仓库/执行 git 命令期间持续采样新出现的可见顶层窗口，仅出现 `Zed::Window | RuTree`，`console-windows=0`；发布版仍为 GUI 子系统（Subsystem=2）；工作区 90 个测试、clippy、fmt 通过。

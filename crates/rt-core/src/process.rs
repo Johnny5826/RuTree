@@ -111,8 +111,19 @@ impl Git {
             // names such as `pages/[id].tsx` or `[ab].txt` must never expand as
             // globs or pathspec magic when staging, discarding or diffing.
             .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // RuTree's release binary is a GUI-subsystem process and owns no console.
+        // Without CREATE_NO_WINDOW every `git.exe` invocation would make Windows
+        // open a fresh console window (the "black boxes" flashing on refresh,
+        // staging, selecting commits, etc.). Keep all Git children invisible.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            c.creation_flags(CREATE_NO_WINDOW);
+        }
         for (k, v) in envs {
             c.env(k, v);
         }
