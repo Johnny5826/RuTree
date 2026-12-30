@@ -68,3 +68,9 @@
 
 - 安装器代码未变；重新打包包含 3 项精简菜单栏的 release 客户端与全部重拍后的 18 张界面截图（README 同步更新）。
 - 负载 31 文件、30,088,637 字节；`dist\RuTree-Setup-0.1.0.exe` 43,147,264 字节，SHA256 `D6E4E546ACD8045F4DDAF7A6ACD82EF8B322E0F2CE49A95401ABF5D1888DA677`；客户端 `dist\RuTree\RuTree.exe` 27,835,392 字节，SHA256 `8A0264AE6BA90550FCBB485A0C79BD0108933C97B755A50F67155583B192CB4B`。
+
+## 多架构安装器与 CI 发布（2026-12-30 晚十一）
+
+- `scripts/build_installer.ps1` 增加 `-Triple` / `-OutputName`，支持按目标三元组编译 `rt-app` 与 `rt-setup` 并在 `target\<triple>\release\` 取产物；`build_release.ps1` 同步支持 `-Triple` 并去掉本地 release 构建的 `--offline`；版本资源比较兼容 MSVC 的 ProductVersion 格式。本机 Windows PowerShell 5.1 实测脚本参数正常（默认产物不变）。
+- GitHub Actions `Release installers` 成功构建 Windows 三架构安装器：`RuTree-Setup-0.1.0-windows-x64.exe`、`-windows-x86.exe`（`windows-latest` + MSVC i686 交叉）、`-windows-arm64.exe`（`windows-11-arm` 原生 ARM64），并连同 macOS DMG 自动发布到 Release `v0.1.0`。安装器代码本身未改（仅构建脚本与发布流程变更）。
+- 最终 Release 见 https://github.com/Johnny5826/RuTree/releases/tag/v0.1.0 ；资产校验和见 rt-app WORKLOG 与 `SHA256SUMS.txt`。

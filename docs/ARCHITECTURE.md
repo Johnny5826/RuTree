@@ -117,11 +117,13 @@
 
 ## 4. 资源与构建
 
-- `.cargo/config.toml` 将 `GPUI_SHADERS_DIR` 指向 `third_party/gpui-shaders`（来自 GPUI 0.3 的预编译 HLSL 字节码，Apache-2.0）；Windows 下由 GPUI 的 Direct3D 11 渲染器加载。
-- `crates/rt-app/build.rs` 使用 `winresource` 嵌入 `assets/images/logo.ico` 与版本资源；不添加第二个 manifest（GPUI 平台层已内嵌 DPI/权限 manifest）。
-- 依赖：`gpui 0.3.0`、`gpui_platform 0.3.0`、`rfd 0.17`、`image 0.25`（png/jpeg）、`serde`/`serde_json`、`unicode-segmentation`、`dirs 6`；开发依赖 `tempfile 3`；Windows 构建依赖 `winresource 0.1`。没有网络运行时依赖（除用户主动 clone/fetch/push 的远程仓库）。
-- **安装器路径自动检测**（`rt-setup`）：`options::choose_install_dir(explicit, detected)` 实现优先级「显式 `--dir` → 自动检测已有安装 → `%LOCALAPPDATA%\Programs\RuTree`」；`integration::detected_install()` 依次读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\RuTree\InstallLocation` 与 `HKCU\Software\RuTree\InstallDir`，经 `options::normalize` 规范化后仅当目录存在且包含 `RuTree.exe` 或 `install.json` 才采信；`engine::directory` 对非卸载且未指定 `--dir` 的安装（GUI 向导与 `--silent` 均适用）返回检测结果，卸载逻辑保持「当前 exe 所在目录 → 注册表 → 默认目录」。GUI 向导在 `WizardApp::new` 记录检测结果，仅当输入目录仍等于检测目录时显示蓝色提示「检测到已安装的 RuTree，将覆盖更新到此目录（书签、配置和用户数据保留）」，用户改选其他目录后提示自动消失。
-- 字体：`assets/fonts/JetBrainsMono.ttf` 在启动时通过 `cx.text_system().add_fonts` 注册；UI 字体使用系统 `Microsoft YaHei UI`，等宽字体回退 `Consolas`。
+- `.cargo/config.toml` 将 `GPUI_SHADERS_DIR` 指向 `third_party/gpui-shaders`（来自 GPUI 0.3 的预编译 HLSL 字节码，Apache-2.0）；Windows 下由 GPUI 的 Direct3D 11 渲染器加载。macOS 下 GPUI 使用 Metal 渲染器，`gpui_platform_apple` 的构建脚本在 macOS 宿主上通过 `xcrun -sdk macosx metal` 编译 `.metal` 着色器；`rt-app` 启用 `gpui_platform` 的 `font-kit` 特性（`zed-font-kit` + CoreText），否则 macOS 平台不渲染文字。
+- `crates/rt-app/build.rs` 仅在 Windows 使用 `winresource` 嵌入 `assets/images/logo.ico` 与版本资源（不添加第二个 manifest，GPUI 平台层已内嵌 DPI/权限 manifest），macOS 无 Windows 资源步骤。
+- 依赖：`gpui 0.3.0`、`gpui_platform 0.3.0`（`font-kit` 特性）、`rfd 0.17`、`image 0.25`（png/jpeg）、`serde`/`serde_json`、`unicode-segmentation`、`dirs 6`；开发依赖 `tempfile 3`；Windows 构建依赖 `winresource 0.1`。没有网络运行时依赖（除用户主动 clone/fetch/push 的远程仓库）。
+- **跨平台适配**：`theme.rs` 在 macOS 使用 `PingFang SC` / `Menlo` 字体，并通过 `/usr/bin/defaults read -g AppleInterfaceStyle`（400ms 缓存）实现「跟随系统」主题；`main.rs` 字体查找增加 macOS bundle 的 `Contents/MacOS/../Resources/assets/fonts`，`TitlebarOptions` 设置 macOS 红绿灯位置；`menus.rs` 在 macOS 预留左侧 76px 给原生窗口按钮、隐藏自绘 Windows 最小化/最大化/关闭按钮，标题栏品牌区与空白区通过 `Window::start_window_move()` 拖动（Windows 保持 `WindowControlArea` 原生命中）；`commands.rs` 在 macOS 用 `open -a Terminal <path>` 打开终端，`open <path>` 打开 Finder。
+- **Windows 安装器路径自动检测**（`rt-setup`）：`options::choose_install_dir(explicit, detected)` 实现优先级「显式 `--dir` → 自动检测已有安装 → `%LOCALAPPDATA%\Programs\RuTree`」；`integration::detected_install()` 依次读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\RuTree\InstallLocation` 与 `HKCU\Software\RuTree\InstallDir`，经 `options::normalize` 规范化后仅当目录存在且包含 `RuTree.exe` 或 `install.json` 才采信；`engine::directory` 对非卸载且未指定 `--dir` 的安装（GUI 向导与 `--silent` 均适用）返回检测结果，卸载逻辑保持「当前 exe 所在目录 → 注册表 → 默认目录」。GUI 向导在 `WizardApp::new` 记录检测结果，仅当输入目录仍等于检测目录时显示蓝色提示「检测到已安装的 RuTree，将覆盖更新到此目录（书签、配置和用户数据保留）」，用户改选其他目录后提示自动消失。
+- **字体**：`assets/fonts/JetBrainsMono.ttf` 在启动时通过 `cx.text_system().add_fonts` 注册；Windows UI 字体使用系统 `Microsoft YaHei UI`、等宽回退 `Consolas`；macOS UI 字体使用 `PingFang SC`、等宽回退 `Menlo`。
+- **多架构打包与发布**：`scripts/build_release.ps1` / `build_installer.ps1` 支持 `-Triple`（MSVC x86_64/i686/aarch64）与 `-OutputName`，在对应目标目录构建同架构客户端与 `rt-setup` 安装器；`scripts/build_macos.sh` 生成 `RuTree.app`（`Contents/MacOS/RuTree`、`Contents/Resources/assets/{fonts,images}`、`RuTree.icns`、`Info.plist`，`LSMinimumSystemVersion=12.0`）、ad-hoc `codesign` 签名并 `hdiutil` 打包 DMG（含 `Applications` 链接）。`.github/workflows/release.yml` 在 `v*` 标签推送时并行运行：`windows-latest`（x64 + x86）、`windows-11-arm`（arm64 原生）、`macos-15-intel`（x64 原生 + arm64 交叉编译），上传产物后由 Ubuntu 发布任务下载全部安装器、生成 `SHA256SUMS.txt` 与中文 Release Notes，并用 `gh release create/upload` 发布 GitHub Release。macOS 32 位 x86 无对应现代 Apple/Rust 目标，Intel 平台使用 x86_64 构建。
 
 ## 5. 测试策略
 
@@ -131,7 +133,7 @@
 
 ## 6. 安装器与卸载器（rt-setup）
 
-- **构成**：`crates/rt-setup` 是独立的 GPUI 0.3 二进制（`#![windows_subsystem = "windows"]`），安装成功时把自身复制为 `<安装目录>\uninstall.exe`，同一可执行文件根据文件名/`--uninstall` 进入卸载模式；`crates/rt-ui-kit` 提供共用的文本输入与 RuTree 调色板。
+- **构成**：`crates/rt-setup` 是独立的 Windows GPUI 0.3 二进制（`#![windows_subsystem = "windows"]`，仅 `cfg(windows)` 构建，支持 MSVC x64/x86/arm64 目标），安装成功时把自身复制为 `<安装目录>\uninstall.exe`，同一可执行文件根据文件名/`--uninstall` 进入卸载模式；`crates/rt-ui-kit` 提供共用的文本输入与 RuTree 调色板。macOS 不构建 `rt-setup`，而是由 `scripts/build_macos.sh` 生成 `.app` 并打包为 DMG。
 - **负载**：`scripts/build_installer.ps1` 先构建 release 版 `rt-app`，将 `RuTree.exe`、`README.md`、`docs/`、`assets/`、`licenses/` 暂存到 `dist/payload/`，设置 `RT_SETUP_PAYLOAD_DIR` 后构建 `rt-setup`。`crates/rt-setup/build.rs` 复用 `src/payload.rs` 的编码器，把每个文件独立 Deflate（无收益则原样存储）并写入 `OUT_DIR/payload.bin`，主程序用 `include_bytes!` 嵌入；同时为每个负载文件输出 `cargo:rerun-if-changed`，确保替换客户端后负载一定重新打包。
 - **负载安全**：文件头魔数 `RUTREEPAY1`；编码与解码端都校验路径（禁止 `..`、绝对路径、盘符、保留设备名、重复大小写、文件/目录重名、`install.json`/`uninstall.exe` 作为负载名）、解压长度与条目上限（100000 项 / 1 GB）；写入前逐级拒绝重解析点（junction/symlink），使用同目录临时文件 + 重试式原子替换。
 - **安装流程（`engine.rs`）**：校验安装目录（拒绝系统/用户根目录、Java 客户端目录与重解析点；`normalize()` 支持 `%VAR%` 展开并规范化盘符与分隔符）→ 解压负载 → 写入 `uninstall.exe` 与 `install.json`（产品、版本、时间、文件清单）→ 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\RuTree`（11 个值：DisplayName/Version/Publisher/DisplayIcon/InstallLocation/UninstallString/QuietUninstallString/InstallDate/EstimatedSize/NoModify/NoRepair）与 `HKCU\Software\RuTree\InstallDir` → 通过内嵌 PowerShell 脚本创建桌面/开始菜单快捷方式（路径经环境变量传入，不拼接脚本代码）。
