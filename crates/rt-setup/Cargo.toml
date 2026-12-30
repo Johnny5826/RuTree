@@ -1,0 +1,26 @@
+[package]
+name = "rt-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flate2 = "1"
+
+[target.'cfg(windows)'.dependencies]
+rt-ui-kit = { path = "../rt-ui-kit" }
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = { version = "0.17", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
+
+[build-dependencies]
+flate2 = "1"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }

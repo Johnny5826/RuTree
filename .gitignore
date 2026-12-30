@@ -1,0 +1,11 @@
+# Build outputs
+/target
+/crates/*/target
+
+# Local release artifacts (installer, staged payload, portable build)
+/dist/
+
+# Logs and OS junk
+*.log
+.DS_Store
+Thumbs.db

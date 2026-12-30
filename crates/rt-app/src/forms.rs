@@ -1,0 +1,412 @@
+//! Dialog drafts are separate from live preferences. Only a successful submit
+//! applies settings. The same four input entities are reused for all dialogs.
+use crate::{
+    app::AppView,
+    model::*,
+    ops::Operation as Op,
+    repository::{detect, Open},
+};
+use gpui::{Context, Window};
+use rt_core::{RepoSnapshot, ResetMode, TabKind};
+use std::path::PathBuf;
+
+pub fn targets(repo: &RepoSnapshot) -> Vec<(String, String)> {
+    repo.branches
+        .iter()
+        .filter(|b| !b.is_current)
+        .map(|b| {
+            let kind = if b.is_remote { "远程" } else { "本地" };
+            (
+                b.full_ref.clone(),
+                format!("{kind}    {}", b.display_name()),
+            )
+        })
+        .chain(
+            repo.tags
+                .iter()
+                .map(|t| (t.full_ref.clone(), format!("标签    {}", t.name))),
+        )
+        .collect()
+}
+pub fn validate_url(value: &str) -> Result<(), String> {
+    required(value, "地址或本地路径")?;
+    if value.ends_with("://") || value.contains("://") && value.chars().any(char::is_whitespace) {
+        return Err("请检查远程地址的格式".into());
+    }
+    Ok(())
+}
+pub fn form_slots(kind: Dialog, section: usize) -> &'static [usize] {
+    use Dialog::*;
+    match kind {
+        Add | Stash | Rename | Push | Pull => &[0],
+        Clone | Init | Branch | AddRemote => &[0, 1],
+        EditRemote => &[1],
+        Tag => &[0, 1, 2],
+        Settings if section == 0 => &[0],
+        Settings if section == 2 => &[1, 2, 3],
+        _ => &[],
+    }
+}
+impl AppView {
+    pub fn form_fields(&self) -> Vec<Field> {
+        self.m
+            .form
+            .kind
+            .map(|k| {
+                form_slots(k, self.m.form.section)
+                    .iter()
+                    .copied()
+                    .map(Field::Form)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    pub fn cycle_form(
+        &self,
+        current: Option<Field>,
+        reverse: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = self.form_fields();
+        if keys.is_empty() {
+            return;
+        }
+        let index = keys
+            .iter()
+            .position(|&k| Some(k) == current)
+            .map_or(0, |i| {
+                (i + if reverse { keys.len() - 1 } else { 1 }) % keys.len()
+            });
+        self.focus_field(Some(keys[index]), w, cx)
+    }
+    pub fn close_form(&mut self) {
+        self.m.form = Form::default();
+        self.next_focus = Some(None);
+        self.m.menu = None
+    }
+    pub fn show(&mut self, kind: Dialog, cx: &mut Context<Self>) {
+        use Dialog::*;
+        self.m.menu = None;
+        self.drag = None;
+        let mut form = Form {
+            kind: Some(kind),
+            prefs: self.m.config.ui.clone(),
+            ..Default::default()
+        };
+        let mut values: [String; 4] = Default::default();
+        let mut hints = [""; 4];
+        let repo = self.m.repo.as_ref();
+        let head = if matches!(self.m.tab(), TabKind::History | TabKind::Search) {
+            self.m.commit().map(|c| c.short_id.clone())
+        } else {
+            None
+        };
+        let at = head.unwrap_or_else(|| "HEAD".to_owned());
+        match kind {
+            Add => hints[0] = "本地仓库路径",
+            Clone => {
+                hints[0] = "https://… 或本地路径";
+                hints[1] = "目标目录"
+            }
+            Init => {
+                hints[0] = "仓库名称";
+                values[1] = self.m.default_dir().to_string_lossy().into_owned()
+            }
+            Branch => {
+                hints[0] = "例如 feature/sidebar";
+                values[1] = at;
+                form.checks[0] = true
+            }
+            Merge | Rebase => {
+                if let Some(r) = repo {
+                    let options = targets(r);
+                    let selected = self.m.selected.branch.as_str();
+                    // Only prefill a target the user explicitly selected; never
+                    // fall back to the first branch alphabetically.
+                    form.target = options
+                        .iter()
+                        .find(|(id, _)| id == selected)
+                        .map(|p| p.0.clone())
+                        .unwrap_or_default()
+                }
+            }
+            Stash => hints[0] = "留空使用 Git 默认 WIP 说明",
+            Tag => {
+                hints[0] = "例如 v1.0.0";
+                hints[1] = "留空创建轻量标签";
+                values[2] = at
+            }
+            Push | Pull | Fetch => {
+                if let Some(r) = repo {
+                    form.target = if self.m.tab() == TabKind::Remotes {
+                        self.m.remote().map(|s| s.name.clone())
+                    } else {
+                        None
+                    }
+                    .or_else(|| r.info.default_remote.clone())
+                    .unwrap_or_default();
+                    values[0] = r.info.current_branch.clone().unwrap_or_default();
+                }
+                hints[0] = "分支名称"
+            }
+            Reset => {
+                form.target = self.m.commit().map(|c| c.id.clone()).unwrap_or_default();
+                form.mode = Some(ResetMode::Mixed)
+            }
+            Settings => {
+                let cfg = &self.m.config;
+                values[0] = cfg
+                    .clone_dir
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                values[1] = cfg.git_path.clone().unwrap_or_default();
+                values[2] = cfg.user_name.clone().unwrap_or_default();
+                values[3] = cfg.user_email.clone().unwrap_or_default();
+                hints = [
+                    "留空使用用户主目录",
+                    "留空自动检测 Git",
+                    "用户名称",
+                    "电子邮箱",
+                ]
+            }
+            AddRemote | EditRemote => {
+                hints[0] = "例如 origin";
+                hints[1] = "HTTPS、SSH 或本地路径";
+                if kind == EditRemote {
+                    if let Some(r) = self.m.remote() {
+                        values[0] = r.name.clone();
+                        values[1] = r.fetch_url.clone()
+                    }
+                }
+            }
+            Rename => {
+                form.target = self.m.selected.branch.clone();
+                values[0] = self.m.branch().map(|b| b.name.clone()).unwrap_or_default()
+            }
+            Confirm | Shortcuts | About => {}
+        }
+        for (i, (value, hint)) in values.into_iter().zip(hints).enumerate() {
+            self.field(Field::Form(i)).update(cx, |input, cx| {
+                input.set_value(value, cx);
+                input.placeholder(hint, cx)
+            })
+        }
+        self.m.form = form;
+        self.next_focus = Some(self.form_fields().first().copied());
+        cx.notify()
+    }
+    pub fn browse(&mut self, index: usize, exe: bool, cx: &mut Context<Self>) {
+        if self.m.busy.is_some() {
+            return;
+        }
+        let path = PathBuf::from(self.value(Field::Form(index), cx));
+        let mut dialog = rfd::FileDialog::new();
+        if path.is_dir() {
+            dialog = dialog.set_directory(&path)
+        }
+        let result = if exe {
+            dialog.add_filter("Git", &["exe"]).pick_file()
+        } else {
+            dialog.pick_folder()
+        };
+        if let Some(path) = result {
+            self.set(Field::Form(index), path.to_string_lossy(), cx);
+            if self.m.form.kind == Some(Dialog::Clone) {
+                self.m.form.manual_dest = true
+            }
+            self.m.form.error.clear()
+        }
+        self.next_focus = Some(Some(Field::Form(index)));
+        cx.notify()
+    }
+    pub fn test_git(&mut self, save: bool, cx: &mut Context<Self>) {
+        let git_path = optional(&self.value(Field::Form(1), cx));
+        let clone_dir = optional(&self.value(Field::Form(0), cx)).map(PathBuf::from);
+        let name = optional(&self.value(Field::Form(2), cx));
+        let email = optional(&self.value(Field::Form(3), cx));
+        self.m.form.error.clear();
+        self.m.form.info.clear();
+        self.m.busy = Some("正在测试 Git…");
+        self.next_focus = Some(None);
+        self.background(
+            cx,
+            move || detect(git_path.clone()).map(|result| (result, git_path)),
+            move |v, res, cx| {
+                // Always clear the busy flag, even if the settings dialog was
+                // closed or replaced while the Git check was in flight.
+                v.m.busy = None;
+                if v.m.form.kind != Some(Dialog::Settings) {
+                    return;
+                }
+                match res {
+                    Err(e) => {
+                        v.m.form.error = short_error(&format!("Git 检测失败，{e}"));
+                        v.m.form.section = 2;
+                        v.next_focus = Some(Some(Field::Form(1)))
+                    }
+                    Ok(((git, version), git_path)) if save => {
+                        let c = &mut v.m.config;
+                        let p = &v.m.form.prefs;
+                        c.ui.theme = p.theme;
+                        c.ui.diff_wrap = p.diff_wrap;
+                        c.ui.show_graph = p.show_graph;
+                        c.ui.confirm_discard = p.confirm_discard;
+                        c.ui.log_scope = p.log_scope;
+                        c.clone_dir = clone_dir;
+                        c.git_path = git_path;
+                        c.user_name = name;
+                        c.user_email = email;
+                        v.m.git = git;
+                        v.m.version = version;
+                        v.m.scope = p.log_scope;
+                        v.close_form();
+                        v.changed(cx);
+                        v.toast("设置已保存", false, cx);
+                        v.refresh(false, cx)
+                    }
+                    Ok(((git, version), _)) => {
+                        v.m.form.info = format!("Git {version}  ·  {}", git.program().display())
+                    }
+                }
+            },
+        )
+    }
+    pub fn submit(&mut self, cx: &mut Context<Self>) {
+        if self.m.busy.is_some() {
+            return;
+        }
+        self.m.form.dropdown = false;
+        if let Err(e) = self.validated_submit(cx) {
+            self.m.form.error = e;
+            cx.notify()
+        }
+    }
+    fn validated_submit(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        use Dialog::*;
+        let Some(kind) = self.m.form.kind else {
+            return Ok(());
+        };
+        let [a, b, c] = [0, 1, 2].map(|i| self.value(Field::Form(i), cx).trim().to_owned());
+        let checks = self.m.form.checks;
+        let target = self.m.form.target.clone();
+        let op = match kind {
+            Add => {
+                required(&a, "仓库路径")?;
+                self.open(Open::Existing(a.into()), cx);
+                return Ok(());
+            }
+            Clone => {
+                validate_url(&a)?;
+                required(&b, "目标目录")?;
+                // A URL such as `C:\` has no repository name; never let the
+                // auto-suggested destination collapse to the clone directory itself.
+                let default = self.m.default_dir();
+                let norm = |s: &str| {
+                    s.trim()
+                        .trim_end_matches(['/', '\\'])
+                        .replace('\\', "/")
+                        .to_lowercase()
+                };
+                if norm(&b) == norm(&default.to_string_lossy()) {
+                    return Err("目标目录不能是默认克隆目录本身，请在其下指定新的仓库文件夹".into());
+                }
+                self.open(Open::Clone(a, b.into(), checks[0]), cx);
+                return Ok(());
+            }
+            Init => {
+                validate_repo_name(&a)?;
+                required(&b, "父目录")?;
+                self.open(Open::Init(b.into(), a), cx);
+                return Ok(());
+            }
+            Branch => {
+                validate_ref(&a)?;
+                if !b.is_empty() {
+                    required(&b, "起始点")?
+                }
+                let start = if b == "HEAD" { None } else { optional(&b) };
+                Op::Branch(a, start, checks[0])
+            }
+            Merge | Rebase => {
+                required(&target, "目标分支或标签")?;
+                if kind == Merge {
+                    Op::Merge(target, checks[0])
+                } else {
+                    Op::Rebase(target)
+                }
+            }
+            Stash => Op::Stash(a, checks[0]),
+            Tag => {
+                validate_ref(&a)?;
+                if !c.is_empty() {
+                    required(&c, "目标提交")?
+                }
+                Op::Tag(a, optional(&b), optional(&c))
+            }
+            Push | Pull => {
+                required(&target, "远程仓库")?;
+                validate_ref(&a)?;
+                if kind == Push {
+                    Op::Push(target, a, checks)
+                } else {
+                    Op::Pull(target, a, checks[0])
+                }
+            }
+            Fetch => Op::Fetch(optional(&target), checks[0]),
+            Reset => {
+                required(&target, "目标提交")?;
+                let mode = self.m.form.mode.unwrap_or(ResetMode::Mixed);
+                if mode == ResetMode::Hard {
+                    // Hard reset permanently discards tracked worktree changes, so
+                    // it always goes through an explicit confirmation step (even
+                    // when submitted by pressing Enter).
+                    let short: String = target.chars().take(7).collect();
+                    self.confirm(
+                        "确认硬重置？",
+                        format!(
+                            "将把当前分支重置到 {short}，并永久丢弃所有已跟踪的未提交更改（--hard）。此操作无法撤销。"
+                        ),
+                        "硬重置",
+                        Op::Reset(target, ResetMode::Hard),
+                        cx,
+                    );
+                    return Ok(());
+                }
+                Op::Reset(target, mode)
+            }
+            Settings => {
+                self.test_git(true, cx);
+                return Ok(());
+            }
+            About | Shortcuts => {
+                self.close_form();
+                return Ok(());
+            }
+            Confirm => self
+                .m
+                .form
+                .confirm
+                .as_ref()
+                .ok_or("确认目标已失效")?
+                .action
+                .clone(),
+            AddRemote | EditRemote => {
+                validate_ref(&a)?;
+                validate_url(&b)?;
+                Op::Remote(a, b, kind == EditRemote)
+            }
+            Rename => {
+                validate_ref(&a)?;
+                let old = ref_title(&target);
+                if a == old {
+                    return Err("请输入不同的新名称".into());
+                }
+                Op::Rename(old.to_owned(), a)
+            }
+        };
+        self.perform(op, cx);
+        Ok(())
+    }
+}
