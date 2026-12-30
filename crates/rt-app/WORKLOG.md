@@ -115,3 +115,8 @@
 - 根因：release 版 RuTree.exe 不再拥有控制台，而 `rt-core::process::Git::run_env` 通过 `std::process::Command` 启动的 `git.exe` 是控制台程序；未设置 `CREATE_NO_WINDOW` 时 Windows 会为每个 git 子进程新建控制台窗口（快照刷新会串行调用多个 git 命令）。
 - 修复：`crates/rt-core/src/process.rs::run_env` 在 Windows 上统一设置 `creation_flags(0x08000000 /* CREATE_NO_WINDOW */)` 并将 stdin 重定向到 null；`rt-app` 的终端启动保持 CREATE_NEW_CONSOLE（仅用户点击「终端」时打开）、资源管理器为 GUI 程序、安装器 PowerShell 已使用 CREATE_NO_WINDOW。
 - 验证：用 Win32 EnumWindows 在 release exe 启动并构建演示仓库/执行 git 命令期间持续采样新出现的可见顶层窗口，仅出现 `Zed::Window | RuTree`，`console-windows=0`；发布版仍为 GUI 子系统（Subsystem=2）；工作区 90 个测试、clippy、fmt 通过。
+
+## 工具栏左侧仓库信息块移除（2026-12-30 晚七）
+
+- 按用户截图反馈，移除工具栏最左侧的「仓库名 + 分支」信息块及其后的分隔线，「提交」按钮直接位于工具栏最左端（保留 12px 内边距）；当前仓库名与分支仍显示在侧栏书签、状态栏与窗口/历史上下文中。无仓库时的工具栏布局保持一致。
+- 更新 ARCHITECTURE、README 与全部界面截图；release 重新构建并重拍 15 张文档截图。

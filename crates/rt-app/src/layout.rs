@@ -112,23 +112,6 @@ impl AppView {
     fn toolbar(&self, cx: &Context<Self>) -> Div {
         use Command::*;
         let mut bar = bar(60.).px(px(12.)).gap(px(2.));
-        if let Some(r) = &self.m.repo {
-            bar = bar
-                .child(
-                    col()
-                        .mr(px(10.))
-                        .w(px(170.))
-                        .overflow_hidden()
-                        .child(bold(r.info.name.clone()))
-                        .child(
-                            row()
-                                .gap(px(5.))
-                                .child(icon(Icon::Branch, 13., P::secondary()))
-                                .child(small(branch_title(&r.info))),
-                        ),
-                )
-                .child(sep());
-        }
         let items = [
             (Icon::Commit, "提交", Tab(TabKind::FileStatus)),
             (Icon::Pull, "拉取", Show(Dialog::Pull)),

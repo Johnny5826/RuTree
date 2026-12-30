@@ -107,7 +107,7 @@
 - 主窗口为 `col`：自绘标题/菜单栏（32，左侧 RuTree 小标 + 10 项菜单，右侧最小化/最大化或还原/关闭按钮）→ 工具栏（60）→ 主体（`flex_1`）→ 状态栏（24）；主体内左侧栏（`sidebar_width`）+ 4px 分隔条 + 主区（标签栏 34 + 页面）。分隔条用 `MouseMove/MouseUp` 更新 `UiPrefs` 并夹紧范围。
 - 标签栏可折叠：右端「«/»」按钮切换 `AppView.tabs_collapsed`，收起时只显示当前标签名 + 计数徽标 + 「▾」，点击打开 `Menu::TabList` 菜单（列出全部 7 个标签、当前项打勾）；展开时根据主区可用宽度估算各标签宽度，`visible_tabs(widths, budget, active_idx)` 计算可见标签，放不下的收入「更多 ▾」菜单并始终保留当前标签可见；合并/变基等状态按钮固定在右侧与折叠按钮同排。
 - 窗口边框由 GPUI 在 Windows 上以无边框方式实现：主窗口的 `TitlebarOptions.appears_transparent = true` 隐藏系统原生标题栏（否则 Windows 会在自绘标题栏上方再画一层带关闭按钮的标题栏），因此整个窗口只有一层 32px 标题/菜单栏；`title` 仍保留为 `RuTree` 以便任务栏/Alt-Tab 标题与 WM_CLOSE 行为。标题栏空白区与品牌区使用 `window_control_area(Drag)`（OS 拖动与双击最大化/还原），三个窗口按钮分别使用 `WindowControlArea::Min/Max/Close` 命中区域，由 Windows 原生处理最小化、最大化/还原与关闭（关闭仍经过 `on_window_should_close` 的 busy 保护与配置保存）。窗口 bounds 变化时同时 `cx.notify()` 以刷新最大化/还原图标。安装器 `rt-setup` 保持原生标题栏（`appears_transparent = false`），与主程序互不影响。
-- 顶部标题栏不再放置提交搜索框与齿轮设置按钮（设置可通过菜单「文件/工具」或工具栏按钮进入）；工具栏左侧不再放大号 logo，也不在无仓库时显示大号 `RuTree` 文字，只在打开仓库时显示仓库名与分支；书签侧栏头部移除添加/克隆/新建/刷新/收起按钮，空书签状态只保留「还没有仓库书签」提示与一行文字指引（操作入口保留在「文件」菜单与欢迎页）。
+- 顶部标题栏不再放置提交搜索框与齿轮设置按钮（设置可通过菜单「文件/工具」或工具栏按钮进入）；工具栏左侧不再放大号 logo、仓库名/分支信息块或分隔线，「提交」按钮直接位于工具栏最左端（当前仓库与分支显示在标题栏下方工作区、侧栏与状态栏中）；书签侧栏头部移除添加/克隆/新建/刷新/收起按钮，空书签状态只保留「还没有仓库书签」提示与一行文字指引（操作入口保留在「文件」菜单与欢迎页）。
 - 提交历史使用 `uniform_list` 虚拟化，行高 27；`rows: Vec<usize>` 为过滤后的原始索引，行元素 `.w_full()` 确保各列与表头对齐。提交详情区左侧信息与文件列表、右侧 Diff 分栏宽度由 `details_width` 控制。
 - Diff 非换行模式使用 `uniform_list` 横向不受限 + `with_width_from_item(最宽行索引)`；换行模式使用可变高度 `list` 与预处理后的 `ListState`，支持行内折行。文件状态/历史共用 `diff_view.rs::diff()`。
 - 所有列表选中态由 `AppModel` 的 id/key 驱动，刷新后 `Selection::retain`、`choose_file` 与 `accept` 共同保持或清理选择。

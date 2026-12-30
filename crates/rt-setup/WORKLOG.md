@@ -18,8 +18,8 @@
 
 ## 正式产物
 
-- `dist\RuTree-Setup-0.1.0.exe`：**42,902,016 字节**，SHA256 `5A21AFE44FF3D51E9DC8BC524897CBBA690575D65E5406C57115D5548D6E126B`；负载 29 个文件、29,606,432 字节（含 `RuTree.exe` 26.4 MB，SHA256 `F7E507D6F81C5F59485D2311B4CA2B51C7519576E4BA90BD11009C9F2BCB6EBD`、README、docs/ARCHITECTURE 与 20 张截图、assets、licenses）。安装器内嵌与客户端相同的原创图标和版本资源（ProductName `RuTree`、FileVersion/ProductVersion `0.1.0`）。
-- 说明：上表的 `scripts\test_installer.ps1` 三轮实测是在安装器引擎与负载结构相同的 `A2039E8F…` 构建上完成的；随后主程序先后修复单层标题栏、重排文件状态（提交）页、增加标签栏折叠与历史分支选择器、修复 release Console 黑框与 git 子进程控制台闪现并重新生成 `F94423C3…`、`B9582BBD…`、`3E3C3519…`、`72A127B9…`、`5A21AFE4…` 安装包（仅客户端 EXE、README 与截图更新，安装器代码未变）。重新运行 `test_installer.ps1` 时检测到本机已有真实安装（`D:\RuTree` 及 `D:\桌面\RuTree.lnk`、`HKCU\...\Uninstall\RuTree`），脚本按保护逻辑拒绝覆盖测试，故未再次执行安装/卸载，也未改动该真实安装。
+- `dist\RuTree-Setup-0.1.0.exe`：**42,883,584 字节**，SHA256 `D605CC5243D50DDC01E661F83284AED3ED32871BB61EC44A69AD15AD3D4F120D`；负载 29 个文件、29,586,921 字节（含 `RuTree.exe` 26.4 MB，SHA256 `39A531EF14C7FAD6E316D4C9E79EF3756FEF36FC900F177122240E478056BAF3`、README、docs/ARCHITECTURE 与 20 张截图、assets、licenses）。安装器内嵌与客户端相同的原创图标和版本资源（ProductName `RuTree`、FileVersion/ProductVersion `0.1.0`）。
+- 说明：上表的 `scripts\test_installer.ps1` 三轮实测是在安装器引擎与负载结构相同的 `A2039E8F…` 构建上完成的；随后主程序先后修复单层标题栏、重排文件状态（提交）页、增加标签栏折叠与历史分支选择器、修复 release Console 黑框与 git 子进程控制台闪现、移除工具栏左侧仓库信息块并重新生成多版安装包（仅客户端 EXE、README 与截图更新，安装器代码未变）。重新运行 `test_installer.ps1` 时检测到本机已有真实安装（`D:\RuTree` 及 `D:\桌面\RuTree.lnk`、`HKCU\...\Uninstall\RuTree`），脚本按保护逻辑拒绝覆盖测试，故未再次执行安装/卸载，也未改动该真实安装。
 
 ## 验证记录（2026-12-30）
 
